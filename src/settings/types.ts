@@ -55,8 +55,8 @@ export const LAYOUT_LABELS: Record<KeyboardLayout, string> = {
   de: "德语 QWERTZ",
 };
 
-const SCALE_MIN = 0.6;
-const SCALE_MAX = 1.6;
+export const SCALE_MIN = 0.6;
+export const SCALE_MAX = 1.6;
 
 /** 把任意来源的设置收敛到合法范围，避免坏值把画面撑爆。 */
 export function normalizeSettings(raw: unknown): Settings {

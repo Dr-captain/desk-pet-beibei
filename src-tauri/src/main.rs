@@ -163,7 +163,10 @@ fn pet_visual_log(
     window: WebviewWindow,
     entry: String,
 ) -> Result<(), String> {
-    if window.label() != "pet" || entry.len() > 2048 || entry.contains(['\n', '\r']) {
+    if !matches!(window.label(), "pet" | "settings")
+        || entry.len() > 2048
+        || entry.contains(['\n', '\r'])
+    {
         return Err("Invalid visual log entry".into());
     }
     interaction_log::append(window.app_handle(), &state, &entry)

@@ -1,5 +1,15 @@
+/// <reference types="vite/client" />
+
+import { logInteraction } from "../render/diagnostics";
 import type { BreedId, KeyboardLayout, Settings } from "../settings/types";
-import { BREED_LABELS, LAYOUT_LABELS } from "../settings/types";
+import { BREED_LABELS, LAYOUT_LABELS, SCALE_MAX, SCALE_MIN } from "../settings/types";
+import charcoal from "./portraits/charcoal.webp";
+import cream from "./portraits/cream.webp";
+import ginger from "./portraits/ginger.webp";
+import penguin from "./portraits/penguin.webp";
+import silver from "./portraits/silver.webp";
+
+const PORTRAITS: Record<BreedId, string> = { charcoal, cream, ginger, silver, penguin };
 
 export interface SettingsPanel {
   /** 外部改动（比如另一个窗口改了）时刷新控件，不触发回调。 */
@@ -18,10 +28,16 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function heading(text: string): HTMLHeadingElement {
-  const node = el("h2");
-  node.textContent = text;
-  return node;
+function section(id: string, title: string, ...rows: HTMLElement[]): HTMLElement {
+  const group = el("section", "panel-section");
+  const heading = el("h2");
+  heading.id = id;
+  heading.textContent = title;
+  group.setAttribute("aria-labelledby", id);
+  const card = el("div", "settings-card");
+  card.append(...rows);
+  group.append(heading, card);
+  return group;
 }
 
 export function mountSettingsPanel(
@@ -33,196 +49,191 @@ export function mountSettingsPanel(
   let current = initial;
   const appliers: Applier[] = [];
 
+  const apply = (settings: Settings): void => {
+    current = settings;
+    for (const update of appliers) update(current);
+  };
+
   const commit = (patch: Partial<Settings>): void => {
-    current = { ...current, ...patch };
-    for (const apply of appliers) apply(current);
+    const previous = current;
+    apply({ ...current, ...patch });
+    if (current.breed !== previous.breed) {
+      logInteraction("settings-character-selected", { source: "gallery", previousBreed: previous.breed, breed: current.breed });
+    }
     onChange(current);
   };
 
-  root.innerHTML = "";
-
-  const header = el("header", "panel-header");
-  const title = el("h1");
-  title.textContent = "Desk Pet";
-  const subtitle = el("p");
-  const saveStatus = el("p");
-  saveStatus.className = "settings-save-status";
-  saveStatus.setAttribute("role", "status");
-  appliers.push((settings) => {
-    subtitle.textContent = showMenuBarControl && settings.clickThrough
-      ? "从菜单栏的桌宠图标打开设置"
-      : "右键桌宠可以打开设置";
-  });
-  header.append(title, subtitle, saveStatus);
-
-  // ------------------------------------------------------------ 外观
-
-  const appearance = el("section", "panel-section");
-  appearance.append(heading("外观"));
-
-  const breedRow = el("label", "field");
-  const breedLabel = el("span", "field-label");
-  breedLabel.textContent = "角色";
-  const breedSelect = el("select");
-  for (const id of Object.keys(BREED_LABELS) as BreedId[]) {
-    const option = el("option");
-    option.value = id;
-    option.textContent = BREED_LABELS[id];
-    breedSelect.append(option);
-  }
-  breedSelect.addEventListener("change", () => {
-    commit({ breed: breedSelect.value as BreedId });
-  });
-  breedRow.append(breedLabel, breedSelect);
-
-  const layoutRow = el("label", "field");
-  const layoutLabel = el("span", "field-label");
-  layoutLabel.textContent = "键盘布局";
-  const layoutSelect = el("select");
-  for (const id of Object.keys(LAYOUT_LABELS) as KeyboardLayout[]) {
-    const option = el("option");
-    option.value = id;
-    option.textContent = LAYOUT_LABELS[id];
-    layoutSelect.append(option);
-  }
-  layoutSelect.addEventListener("change", () => {
-    commit({ layout: layoutSelect.value as KeyboardLayout });
-  });
-  layoutRow.append(layoutLabel, layoutSelect);
-
-  const scaleRow = el("label", "field");
-  const scaleLabel = el("span", "field-label");
-  scaleLabel.textContent = "整体大小";
-  const scaleValue = el("span", "field-value");
-  const scaleInput = el("input");
-  scaleInput.type = "range";
-  scaleInput.min = "0.6";
-  scaleInput.max = "1.4";
-  scaleInput.step = "0.02";
-  scaleInput.addEventListener("input", () => {
-    commit({ scale: Number(scaleInput.value) });
-  });
-  scaleRow.append(scaleLabel, scaleValue, scaleInput);
-
-  const appearanceHint = el("p", "hint");
-  appearanceHint.textContent = "画面全部是矢量绘制，放大不会变糊。";
-
-  appearance.append(breedRow, layoutRow, scaleRow, appearanceHint);
-
-  // ------------------------------------------------------------ 动效
-
-  const motion = el("section", "panel-section");
-  motion.append(heading("动效"));
-
   const makeToggle = (
+    id: string,
     labelText: string,
     hintText: string | ((settings: Settings) => string),
     read: (settings: Settings) => boolean,
     patch: (value: boolean) => Partial<Settings>,
     disabled?: (settings: Settings) => boolean,
   ): HTMLElement => {
-    const row = el("label", "toggle");
-    const input = el("input");
-    input.type = "checkbox";
-    input.addEventListener("change", () => {
-      if (input.disabled) return;
-      commit(patch(input.checked));
-    });
-
-    const track = el("span", "toggle-track");
+    const row = el("label", "toggle settings-row");
     const text = el("span", "toggle-text");
     const name = el("span", "toggle-name");
+    name.id = `${id}-label`;
     name.textContent = labelText;
     const hint = el("span", "toggle-hint");
+    hint.id = `${id}-hint`;
     text.append(name, hint);
 
-    row.append(input, track, text);
+    const input = el("input");
+    input.type = "checkbox";
+    input.setAttribute("role", "switch");
+    input.setAttribute("aria-labelledby", name.id);
+    input.setAttribute("aria-describedby", hint.id);
+    input.addEventListener("change", () => {
+      if (!input.disabled) commit(patch(input.checked));
+    });
+    const track = el("span", "toggle-track");
+    track.setAttribute("aria-hidden", "true");
+    row.append(text, input, track);
+
     appliers.push((settings) => {
       input.checked = read(settings);
       input.disabled = disabled?.(settings) ?? false;
+      row.classList.toggle("is-disabled", input.disabled);
       hint.textContent = typeof hintText === "string" ? hintText : hintText(settings);
     });
     return row;
   };
 
-  motion.append(
-    makeToggle(
-      "键帽印字",
-      "在键盘上显示每个键的名字",
-      (s) => s.showKeyLabels,
-      (v) => ({ showKeyLabels: v }),
-    ),
-    makeToggle(
-      "按键气泡",
-      "按下时在键位上方浮出键名",
-      (s) => s.showKeyBubbles,
-      (v) => ({ showKeyBubbles: v }),
-    ),
-    makeToggle(
-      "隐私模式",
-      "共享屏幕时隐藏具体键位，只显示轻拍动作",
-      (s) => s.privacyMode,
-      (v) => ({ privacyMode: v }),
-    ),
-    makeToggle(
-      "暂停跟随",
-      "停止响应键鼠，只保留呼吸",
-      (s) => s.paused,
-      (v) => ({ paused: v }),
-    ),
-    makeToggle(
-      "减少动效",
-      "过渡改为瞬时到位，关闭待机小动作",
-      (s) => s.reducedMotion,
-      (v) => ({ reducedMotion: v }),
-    ),
-  );
+  const header = el("header", "panel-header");
+  const title = el("h1");
+  title.textContent = "桌宠设置";
+  const subtitle = el("p");
+  header.append(title, subtitle);
+  appliers.push((settings) => {
+    subtitle.textContent = showMenuBarControl && settings.clickThrough
+      ? "点击菜单栏里的桌宠图标可重新打开设置。"
+      : "右键桌宠可重新打开设置。";
+  });
 
-  const clickThrough = makeToggle(
+  const gallery = el("div", "pet-gallery");
+  gallery.setAttribute("role", "radiogroup");
+  gallery.setAttribute("aria-labelledby", "settings-character");
+  for (const breed of Object.keys(BREED_LABELS) as BreedId[]) {
+    const option = el("label", "pet-option");
+    option.dataset.breed = breed;
+    const radio = el("input");
+    radio.type = "radio";
+    radio.name = "breed";
+    radio.value = breed;
+    radio.addEventListener("change", () => {
+      if (radio.checked) commit({ breed });
+    });
+
+    const tile = el("span", "pet-tile");
+    const portrait = el("span", "pet-portrait");
+    const image = el("img");
+    image.alt = "";
+    image.width = 56;
+    image.height = 56;
+    image.draggable = false;
+    image.addEventListener("error", () => {
+      image.hidden = true;
+      logInteraction("settings-portrait-unavailable", { breed }, "warn");
+    }, { once: true });
+    image.src = PORTRAITS[breed];
+    portrait.append(image);
+    const name = el("span", "pet-name");
+    name.textContent = BREED_LABELS[breed];
+
+    tile.append(portrait, name);
+    option.append(radio, tile);
+    gallery.append(option);
+    appliers.push((settings) => { radio.checked = settings.breed === breed; });
+  }
+
+  const scaleRow = el("div", "settings-row size-row");
+  const scaleLabel = el("label");
+  scaleLabel.htmlFor = "pet-size";
+  scaleLabel.textContent = "桌宠大小";
+  const scaleValue = el("output", "size-value");
+  scaleValue.setAttribute("for", "pet-size");
+  scaleValue.setAttribute("aria-hidden", "true");
+  const scale = el("input", "size-slider");
+  scale.id = "pet-size";
+  scale.type = "range";
+  scale.min = String(SCALE_MIN);
+  scale.max = String(SCALE_MAX);
+  scale.step = "0.01";
+  scale.addEventListener("input", () => {
+    commit({ scale: Number(scale.value) });
+  });
+  scaleRow.append(scaleLabel, scale, scaleValue);
+  appliers.push((settings) => {
+    const percentage = `${Math.round(settings.scale * 100)}%`;
+    scale.value = String(settings.scale);
+    scale.setAttribute("aria-valuetext", percentage);
+    scaleValue.textContent = percentage;
+  });
+
+  const desktopRows: HTMLElement[] = [];
+  if (showMenuBarControl) {
+    desktopRows.push(makeToggle(
+      "menu-bar-icon",
+      "显示菜单栏图标",
+      (s) => s.clickThrough ? "关闭图标也会关闭点击穿透" : "隐藏后仍可右键桌宠",
+      (s) => s.showMenuBarIcon,
+      (v) => v ? { showMenuBarIcon: true } : { showMenuBarIcon: false, clickThrough: false },
+    ));
+  }
+  desktopRows.push(makeToggle(
+    "click-through",
     "点击穿透",
-    (s) => showMenuBarControl && !s.showMenuBarIcon
-      ? "开启菜单栏图标后可用"
-      : "让鼠标事件通过桌宠窗口",
+    (s) => showMenuBarControl && !s.showMenuBarIcon ? "开启菜单栏图标后可用" : "让鼠标事件通过桌宠窗口",
     (s) => s.clickThrough,
     (v) => ({ clickThrough: v }),
     (s) => showMenuBarControl && !s.showMenuBarIcon,
-  );
-  root.append(header, appearance);
-  if (showMenuBarControl) {
-    const desktop = el("section", "panel-section");
-    desktop.append(
-      heading("桌面"),
-      makeToggle(
-        "显示菜单栏图标",
-        (s) => s.clickThrough
-          ? "关闭图标也会关闭点击穿透"
-          : "隐藏图标后，可右键桌宠打开设置",
-        (s) => s.showMenuBarIcon,
-        (v) => v ? { showMenuBarIcon: true } : { showMenuBarIcon: false, clickThrough: false },
-      ),
-      clickThrough,
-    );
-    root.append(desktop);
-  } else {
-    motion.append(clickThrough);
+  ));
+
+  const layoutRow = el("label", "settings-row layout-row");
+  const layoutLabel = el("span");
+  layoutLabel.textContent = "键盘布局";
+  const layoutSelect = el("select");
+  for (const layout of Object.keys(LAYOUT_LABELS) as KeyboardLayout[]) {
+    const option = el("option");
+    option.value = layout;
+    option.textContent = LAYOUT_LABELS[layout];
+    layoutSelect.append(option);
   }
-  root.append(motion);
+  layoutSelect.addEventListener("change", () => {
+    commit({ layout: layoutSelect.value as KeyboardLayout });
+  });
+  layoutRow.append(layoutLabel, layoutSelect);
+  appliers.push((settings) => { layoutSelect.value = settings.layout; });
 
-  const applyAll = (settings: Settings): void => {
-    for (const apply of appliers) apply(settings);
-    breedSelect.value = settings.breed;
-    layoutSelect.value = settings.layout;
-    scaleInput.value = settings.scale.toFixed(2);
-    scaleValue.textContent = `${Math.round(settings.scale * 100)}%`;
-  };
+  const keyboard = section(
+    "settings-keyboard", "键盘", layoutRow,
+    makeToggle("key-labels", "键帽印字", "在桌宠的键盘上显示键名", (s) => s.showKeyLabels, (v) => ({ showKeyLabels: v })),
+    makeToggle("key-bubbles", "按键气泡", "按键时在桌宠旁显示键名", (s) => s.showKeyBubbles, (v) => ({ showKeyBubbles: v })),
+  );
+  const behavior = section(
+    "settings-behavior", "动效与隐私",
+    makeToggle("pause", "暂停跟随", "停止跟随键鼠，只保留呼吸", (s) => s.paused, (v) => ({ paused: v })),
+    makeToggle("reduce-motion", "减少动效", "缩短动作过渡，关闭待机小动作", (s) => s.reducedMotion, (v) => ({ reducedMotion: v })),
+    makeToggle("privacy", "隐私模式", "共享屏幕时只显示敲键动作", (s) => s.privacyMode, (v) => ({ privacyMode: v })),
+  );
 
-  applyAll(initial);
+  const saveStatus = el("p", "settings-save-status");
+  saveStatus.setAttribute("role", "status");
+  root.innerHTML = "";
+  root.append(
+    header,
+    section("settings-character", "角色", gallery, scaleRow),
+    section("settings-desktop", "桌面", ...desktopRows),
+    keyboard,
+    behavior,
+    saveStatus,
+  );
+  apply(initial);
 
   return {
-    update(settings: Settings): void {
-      current = settings;
-      applyAll(current);
-    },
+    update: apply,
     setSaveError(failed: boolean): void {
       saveStatus.textContent = failed ? "设置未能保存，请再试一次。" : "";
     },
