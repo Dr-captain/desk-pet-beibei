@@ -2,6 +2,7 @@ import "./ui/styles.css";
 import { tauriInternals } from "./input/bridge";
 import { logInteraction } from "./render/diagnostics";
 import { mountSettingsPanel } from "./ui/settings-panel";
+import type { StatusIcon } from "./ui/settings-panel";
 import { loadSettings, onRemoteSettings, saveSettings } from "./settings/store";
 import type { Settings } from "./settings/types";
 
@@ -16,16 +17,18 @@ let saved = await loadSettings();
 let pending: Settings | undefined;
 let saving = false;
 let nextRequestId = 0;
-const showMenuBarControl = desktop && navigator.userAgent.includes("Macintosh");
+let statusIcon: StatusIcon | undefined;
+if (desktop && navigator.userAgent.includes("Macintosh")) statusIcon = "menu-bar";
+if (desktop && navigator.userAgent.includes("Windows")) statusIcon = "notification-area";
 
 const panel = mountSettingsPanel(app, saved, (next) => {
   pending = next;
   if (!saving) void flushSettings();
-}, showMenuBarControl);
+}, statusIcon);
 logInteraction("settings-panel-ready", {
   source,
   breed: saved.breed,
-  showMenuBarControl,
+  statusIcon: statusIcon ?? "unavailable",
   elapsedMs: Math.round(performance.now() - startedAt),
 });
 

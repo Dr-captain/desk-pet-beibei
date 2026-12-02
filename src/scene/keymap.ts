@@ -111,6 +111,22 @@ const DE_LABELS: Record<string, string> = {
   Backslash: "#",
 };
 
+const WINDOWS_LABELS: Record<string, string> = {
+  Backspace: "Bksp",
+  Tab: "Tab",
+  CapsLock: "Caps",
+  Enter: "Enter",
+  ShiftLeft: "Shift",
+  ShiftRight: "Shift",
+  ControlLeft: "Ctrl",
+  ControlRight: "Ctrl",
+  AltLeft: "Alt",
+  AltRight: "Alt",
+  MetaLeft: "Win",
+  MetaRight: "Win",
+};
+const WINDOWS = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
+
 export interface KeyCell {
   code: string;
   label: string;
@@ -136,14 +152,16 @@ function buildCells(layout: KeyboardLayout): KeyCell[] {
       const units = spec.units ?? 1;
       const w = units * unit - GAP;
       const h = rowHeight - GAP;
-      const label = layout === "de" ? DE_LABELS[spec.code] ?? spec.label : spec.label;
+      const code = WINDOWS && spec.code === "Fn" ? "ControlRight" : spec.code;
+      const defaultLabel = (WINDOWS ? WINDOWS_LABELS[code] : undefined) ?? spec.label;
+      const label = layout === "de" ? DE_LABELS[code] ?? defaultLabel : defaultLabel;
       // 在地平面转过半圈，让印字、亮键和爪子共用角色朝向的键位。
       const x = KEYBOARD.x + KEYBOARD.width - cursor - w;
       const cx = x + w / 2;
       const cy = y + h / 2;
 
       cells.push({
-        code: spec.code,
+        code,
         label,
         ground: { x, y, w, h },
         center: projectBoard(cx, cy),

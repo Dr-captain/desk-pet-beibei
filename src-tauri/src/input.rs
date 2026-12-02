@@ -50,6 +50,16 @@ pub struct Snapshot {
     pub privacy: bool,
     pub system_privacy: bool,
     pub caps_lock: bool,
+    #[cfg(target_os = "windows")]
+    #[serde(skip)]
+    pub windows_cursor_transition: Option<CursorTransition>,
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CursorTransition {
+    pub available: bool,
+    pub interruptions: u32,
 }
 
 impl Default for Snapshot {
@@ -65,6 +75,8 @@ impl Default for Snapshot {
             privacy: false,
             system_privacy: false,
             caps_lock: false,
+            #[cfg(target_os = "windows")]
+            windows_cursor_transition: None,
         }
     }
 }
@@ -78,6 +90,8 @@ struct Inner {
     typing_until: Option<Instant>,
     caps_lock: bool,
     next_id: u64,
+    #[cfg(target_os = "windows")]
+    cursor_transition: Option<CursorTransition>,
 }
 
 impl Inner {
@@ -113,21 +127,40 @@ impl InputMonitor {
         let handle = thread::Builder::new()
             .name("input-sampler".into())
             .spawn(move || {
-                let mut previous = platform::Poll::default();
+                let mut sampler = platform::Sampler::default();
+                let mut previous = Sample::default();
+                #[cfg(target_os = "windows")]
+                let mut cursor_available = None;
 
                 while !worker_stop.load(Ordering::Relaxed) {
-                    let sample = platform::poll();
+                    let sample = sampler.poll();
                     let now_ms = started.elapsed().as_millis() as u64;
 
                     if let Ok(mut guard) = worker_inner.lock() {
                         guard.cursor = sample.cursor;
+                        #[cfg(target_os = "windows")]
+                        let detect_edges = cursor_available == Some(true) && sample.cursor_available;
+                        #[cfg(not(target_os = "windows"))]
+                        let detect_edges = true;
 
-                        // 只在状态翻转时产生一次"按下"事件，
-                        // 所以按住不放不会持续刷屏。
+                        #[cfg(target_os = "windows")]
+                        if cursor_available != Some(sample.cursor_available) {
+                            cursor_available = Some(sample.cursor_available);
+                            let change =
+                                guard.cursor_transition.get_or_insert_with(Default::default);
+                            change.available = sample.cursor_available;
+                            if !change.available {
+                                change.interruptions = change.interruptions.saturating_add(1);
+                                guard.pulses.clear();
+                                guard.typing_until = None;
+                            }
+                        }
+
+                        // 只在状态翻转时产生一次按下事件。恢复采样时先建立按住状态的基线。
                         for (index, code) in TRACKED_KEYS.iter().enumerate() {
                             let down = sample.key_bits & (1u128 << index) != 0;
                             let was = previous.key_bits & (1u128 << index) != 0;
-                            if down && !was {
+                            if detect_edges && down && !was {
                                 guard.push_pulse(code, now_ms);
                                 guard.typing_until = Some(Instant::now() + TYPING_HOLD);
                             }
@@ -136,7 +169,7 @@ impl InputMonitor {
                         for (index, code) in TRACKED_BUTTONS.iter().enumerate() {
                             let down = sample.button_bits & (1u8 << index) != 0;
                             let was = previous.button_bits & (1u8 << index) != 0;
-                            if down && !was {
+                            if detect_edges && down && !was {
                                 guard.push_pulse(code, now_ms);
                             }
                         }
@@ -197,7 +230,15 @@ impl InputMonitor {
             privacy: false,
             system_privacy: false,
             caps_lock: guard.caps_lock,
+            #[cfg(target_os = "windows")]
+            windows_cursor_transition: guard.cursor_transition.take(),
         }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.handle
+            .as_ref()
+            .is_some_and(|handle| !handle.is_finished())
     }
 
     pub fn stop(&self) {
@@ -234,6 +275,8 @@ struct Sample {
     key_bits: u128,
     button_bits: u8,
     caps_lock: bool,
+    #[cfg(target_os = "windows")]
+    cursor_available: bool,
 }
 
 // ------------------------------------------------------------------ macOS
@@ -268,10 +311,17 @@ mod platform {
     /// kCGEventFlagMaskAlphaShift
     const ALPHA_SHIFT: u64 = 0x0001_0000;
 
-    pub type Poll = Sample;
+    #[derive(Default)]
+    pub struct Sampler;
+
+    impl Sampler {
+        pub fn poll(&mut self) -> Sample {
+            poll()
+        }
+    }
 
     /// 采样一次。没有输入监控权限时这些调用只会返回"未按下"，不会崩。
-    pub fn poll() -> Sample {
+    fn poll() -> Sample {
         let mut sample = Sample::default();
 
         // 光标用全局坐标返回，由命令层换算到窗口内
@@ -301,8 +351,7 @@ mod platform {
             }
         }
 
-        sample.caps_lock =
-            unsafe { CGEventSourceFlagsState(COMBINED_SESSION) } & ALPHA_SHIFT != 0;
+        sample.caps_lock = unsafe { CGEventSourceFlagsState(COMBINED_SESSION) } & ALPHA_SHIFT != 0;
 
         sample
     }
@@ -376,17 +425,27 @@ mod platform {
     ];
 }
 
+// ------------------------------------------------------------------ Windows
+
+#[cfg(target_os = "windows")]
+#[path = "input/windows.rs"]
+mod platform;
+
+#[cfg(target_os = "windows")]
+pub(crate) use platform::{physical_cursor_position, primary_button_down};
+
 // ------------------------------------------------------------------ 其他平台
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 mod platform {
     use super::Sample;
 
-    pub type Poll = Sample;
+    #[derive(Default)]
+    pub struct Sampler;
 
-    /// 占位实现：接 Windows 时换成 GetAsyncKeyState 即可，
-    /// 上层的采样线程和快照结构都不需要改。
-    pub fn poll() -> Sample {
-        Sample::default()
+    impl Sampler {
+        pub fn poll(&mut self) -> Sample {
+            Sample::default()
+        }
     }
 }

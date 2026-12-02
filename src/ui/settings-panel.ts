@@ -18,6 +18,7 @@ export interface SettingsPanel {
 }
 
 type Applier = (settings: Settings) => void;
+export type StatusIcon = "menu-bar" | "notification-area";
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -44,10 +45,11 @@ export function mountSettingsPanel(
   root: HTMLElement,
   initial: Settings,
   onChange: (settings: Settings) => void,
-  showMenuBarControl = false,
+  statusIcon?: StatusIcon,
 ): SettingsPanel {
   let current = initial;
   const appliers: Applier[] = [];
+  const statusIconLocation = statusIcon === "notification-area" ? "通知区域" : "菜单栏";
 
   const apply = (settings: Settings): void => {
     current = settings;
@@ -107,8 +109,8 @@ export function mountSettingsPanel(
   const subtitle = el("p");
   header.append(title, subtitle);
   appliers.push((settings) => {
-    subtitle.textContent = showMenuBarControl && settings.clickThrough
-      ? "点击菜单栏里的桌宠图标可重新打开设置。"
+    subtitle.textContent = statusIcon && settings.clickThrough
+      ? `点击${statusIconLocation}里的桌宠图标可重新打开设置。`
       : "右键桌宠可重新打开设置。";
   });
 
@@ -173,10 +175,10 @@ export function mountSettingsPanel(
   });
 
   const desktopRows: HTMLElement[] = [];
-  if (showMenuBarControl) {
+  if (statusIcon) {
     desktopRows.push(makeToggle(
       "menu-bar-icon",
-      "显示菜单栏图标",
+      `显示${statusIconLocation}图标`,
       (s) => s.clickThrough ? "关闭图标也会关闭点击穿透" : "隐藏后仍可右键桌宠",
       (s) => s.showMenuBarIcon,
       (v) => v ? { showMenuBarIcon: true } : { showMenuBarIcon: false, clickThrough: false },
@@ -185,10 +187,10 @@ export function mountSettingsPanel(
   desktopRows.push(makeToggle(
     "click-through",
     "点击穿透",
-    (s) => showMenuBarControl && !s.showMenuBarIcon ? "开启菜单栏图标后可用" : "让鼠标事件通过桌宠窗口",
+    (s) => statusIcon && !s.showMenuBarIcon ? `开启${statusIconLocation}图标后可用` : "让鼠标事件通过桌宠窗口",
     (s) => s.clickThrough,
     (v) => ({ clickThrough: v }),
-    (s) => showMenuBarControl && !s.showMenuBarIcon,
+    (s) => statusIcon !== undefined && !s.showMenuBarIcon,
   ));
 
   const layoutRow = el("label", "settings-row layout-row");

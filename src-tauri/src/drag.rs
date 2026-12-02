@@ -4,6 +4,8 @@ use std::time::Instant;
 use serde_json::json;
 use tauri::{Manager, State, WebviewWindow};
 
+#[cfg(target_os = "windows")]
+use crate::input::{physical_cursor_position, primary_button_down};
 use crate::{interaction_log, AppState};
 
 static NEXT_DRAG: AtomicU64 = AtomicU64::new(1);
@@ -140,7 +142,7 @@ fn primary_button_down() -> bool {
     objc2_app_kit::NSEvent::pressedMouseButtons() & 1 != 0
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn primary_button_down() -> bool {
     true
 }
@@ -169,6 +171,9 @@ fn apply_position(window: &WebviewWindow, drag: &Drag) -> Result<(), String> {
 
 #[cfg(not(target_os = "macos"))]
 fn apply_position(window: &WebviewWindow, drag: &Drag) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let cursor = physical_cursor_position().map_err(|err| err.to_string())?;
+    #[cfg(not(target_os = "windows"))]
     let cursor = window.cursor_position().map_err(|err| err.to_string())?;
     let scale = window.scale_factor().map_err(|err| err.to_string())?;
     let origin = tauri::PhysicalPosition::new(

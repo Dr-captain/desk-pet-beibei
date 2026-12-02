@@ -5,7 +5,7 @@
 >
 > Desk Pet 参照 Clack Clack 的键鼠同步桌宠交互重新实现，是一个独立的非官方项目。感谢原作者 **Chingyim** 的设计与创作，也向原作所致谢的抖音创作者 **米粒** 致意。 [Clack Clack 原作](https://github.com/Chingyim/Clack-Clack) · [作者主页](https://github.com/Chingyim)
 
-Desk Pet 是一款 macOS 桌宠。你敲键盘时，它会跟着伸爪。移动鼠标时，它会转头看过去。闲下来，它会打瞌睡。
+Desk Pet 是一款支持 macOS 和 Windows 的桌宠。你敲键盘时，它会跟着伸爪。移动鼠标时，它会转头看过去。闲下来，它会打瞌睡。
 
 ![银灰长毛猫 Domi 坐在键盘前，旁边放着鼠标](preview/domi.png)
 
@@ -13,7 +13,7 @@ Desk Pet 是一款 macOS 桌宠。你敲键盘时，它会跟着伸爪。移动�
 
 - 五只可切换的桌宠，包括 Domi、炭灰猫、奶油重点色猫、橘色虎斑和小企鹅。
 - 跟随键鼠的实时动作，支持眨眼、呼吸、伸爪和闲置睡眠。
-- 可拖动的透明置顶窗口，带大小调节、点击穿透和菜单栏图标开关。
+- 可拖动的透明置顶窗口，带大小调节、点击穿透和状态图标开关。
 - 可切换 ANSI 或德语 QWERTZ 键盘布局，还可设置键帽印字、按键气泡、隐私模式和减少动效。
 
 <details>
@@ -27,11 +27,14 @@ Desk Pet 是一款 macOS 桌宠。你敲键盘时，它会跟着伸爪。移动�
 
 ## 使用
 
-macOS 通用版面向 macOS 12 及以上，支持 Apple 芯片和 Intel 芯片。Windows 端的全局键鼠采样尚未实现。
+| 系统 | 安装包 | 首次使用 |
+| --- | --- | --- |
+| macOS 12 及以上（Apple 芯片、Intel） | 通用 `.dmg` | 在「隐私与安全性 → 输入监控」中允许 Desk Pet 读取键鼠状态。macOS 12 从「系统偏好设置 → 安全性与隐私 → 隐私」进入。 |
+| Windows 10 / 11（x64） | `-setup.exe` | 运行安装包。系统缺少 WebView2 时，安装程序会尝试联网安装。 |
 
-1. 首次运行时，在 macOS 的「隐私与安全性 → 输入监控」中允许 Desk Pet 读取键鼠状态。macOS 12 可在「系统偏好设置 → 安全性与隐私 → 隐私」中找到「输入监控」。
-2. 右键桌宠，或点击菜单栏里的桌宠图标，再选「设置…」。
-3. 在「桌面」中关闭「显示菜单栏图标」后，仍可右键桌宠打开设置。启用点击穿透需要显示菜单栏图标。
+右键桌宠，再选「设置…」。也可以通过 macOS 菜单栏或 Windows 任务栏通知区域中的桌宠图标进入设置。Windows 可能把图标放在通知区域的上箭头菜单里。
+
+隐藏状态图标后，仍可右键桌宠打开设置。启用点击穿透需要显示状态图标。
 
 ## 本地开发
 
@@ -46,9 +49,11 @@ npm run dev
 
 打开终端输出的本地地址。页面内的键鼠事件可以驱动桌宠，右键舞台可以打开设置。
 
-### macOS 桌面版
+### 桌面版
 
-安装 Rust 工具链和 macOS 命令行开发工具后，在项目根目录运行以下命令。
+除 Node.js 和 npm 外，桌面版需要 Rust 工具链和各平台的编译工具。macOS 需要 Xcode 命令行工具，Windows 需要 Microsoft C++ Build Tools 和 WebView2。 [Tauri 开发环境说明](https://v2.tauri.app/start/prerequisites/)
+
+在项目根目录运行以下命令。
 
 ```bash
 npm ci
@@ -72,6 +77,15 @@ cargo tauri build --target universal-apple-darwin
 ```
 
 DMG 位于 `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`。
+
+在 Windows 上生成 x64 安装包。
+
+```powershell
+rustup target add x86_64-pc-windows-msvc
+cargo tauri build --target x86_64-pc-windows-msvc -- --locked
+```
+
+`-setup.exe` 位于 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`。GitHub Actions 的 **Windows x64** 工作流也会构建安装包，并上传到当次运行的 `desk-pet-windows-x64` 构建产物。 [Tauri Windows 安装包文档](https://v2.tauri.app/distribute/windows-installer/)
 
 ## 代码结构
 

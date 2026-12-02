@@ -27,7 +27,7 @@ export interface Settings {
   reducedMotion: boolean;
   /** 暂停时是否让画面停住 */
   handoverAnimation: boolean;
-  /** macOS 菜单栏里的桌宠图标 */
+  /** macOS 菜单栏或 Windows 通知区域的桌宠图标 */
   showMenuBarIcon: boolean;
   /** 窗口点击穿透 */
   clickThrough: boolean;

@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 // 桌宠外壳：一个无边框、不抢焦点的透明窗口 + 一个设置窗口。
 //
 // 画面全部在前端用 Canvas 画，这里只做三件事：
@@ -31,6 +36,20 @@ struct AppState {
 fn pet_poll(state: State<'_, AppState>, window: WebviewWindow) -> Snapshot {
     let mut snapshot = state.monitor.drain();
 
+    #[cfg(target_os = "windows")]
+    if let Some(transition) = snapshot.windows_cursor_transition {
+        interaction_log::log(
+            window.app_handle(),
+            "windows-input-cursor-availability",
+            json!({
+                "source": "input-sampler",
+                "result": if transition.available { "available" } else { "unavailable" },
+                "interruptions": transition.interruptions,
+                "elapsedMs": snapshot.now,
+            }),
+        );
+    }
+
     if let (Ok(origin), Ok(scale)) = (window.outer_position(), window.scale_factor()) {
         if scale > 0.0 {
             snapshot.cursor.x = (snapshot.cursor.x - origin.x as f64) / scale;
@@ -54,14 +73,14 @@ fn apply_desktop_settings(
             .map_err(|error| error.to_string())?;
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if next.show_menu_bar_icon != previous.show_menu_bar_icon
         || (click_through_changed && next.click_through)
     {
-        desktop_menu::set_menu_bar_icon(window.app_handle(), next.show_menu_bar_icon, source)
+        desktop_menu::set_status_icon(window.app_handle(), next.show_menu_bar_icon, source)
             .map_err(|error| error.to_string())?;
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = source;
 
     if click_through_changed && next.click_through {
@@ -123,7 +142,7 @@ fn update_settings(app: &tauri::AppHandle, mut next: Settings) -> Result<Setting
 
 #[tauri::command]
 async fn pet_update_settings(app: tauri::AppHandle, payload: Settings) -> Result<Settings, String> {
-    // 在 AppKit 线程依次更新窗口、菜单栏和磁盘。
+    // 在桌面事件线程依次更新窗口、状态图标和磁盘。
     let (send, mut receive) = tauri::async_runtime::channel(1);
     let handle = app.clone();
     app.run_on_main_thread(move || {
@@ -154,6 +173,11 @@ fn pet_open_settings(app: tauri::AppHandle) -> Result<(), String> {
 fn pet_stop(state: State<'_, AppState>, window: WebviewWindow) {
     drag::cancel(&window, &state, "window-unloaded");
     state.monitor.stop();
+    interaction_log::log(
+        window.app_handle(),
+        "input-monitor-stop-requested",
+        json!({ "platform": std::env::consts::OS, "source": "window-unloaded" }),
+    );
 }
 
 /// Keep a small local log available in release builds, even without WebView devtools.
@@ -176,23 +200,36 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             let loaded = Settings::load();
+            let started = Instant::now();
+            let monitor = InputMonitor::start();
+            let running = monitor.is_running();
             app.manage(AppState {
                 settings: Mutex::new(loaded.clone()),
-                monitor: InputMonitor::start(),
+                monitor,
                 visual_log: Mutex::new(()),
                 drag: Mutex::new(None),
             });
+            interaction_log::log(
+                app.handle(),
+                "input-monitor-start",
+                json!({
+                    "platform": std::env::consts::OS,
+                    "source": "startup",
+                    "result": if running { "running" } else { "failed" },
+                    "elapsedMs": started.elapsed().as_millis(),
+                }),
+            );
             desktop_menu::setup(app.handle());
 
-            #[cfg(target_os = "macos")]
-            if desktop_menu::set_menu_bar_icon(app.handle(), loaded.show_menu_bar_icon, "startup")
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if desktop_menu::set_status_icon(app.handle(), loaded.show_menu_bar_icon, "startup")
                 .is_err() && loaded.click_through
             {
                 app.state::<AppState>()
                     .settings.lock().map_err(|error| error.to_string())?
                     .click_through = false;
                 interaction_log::log(app.handle(), "desktop-settings-fallback", json!({
-                    "source": "startup", "reason": "menu-bar-icon-unavailable", "clickThrough": false,
+                    "source": "startup", "reason": "status-icon-unavailable", "clickThrough": false,
                 }));
             }
 
