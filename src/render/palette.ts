@@ -121,6 +121,8 @@ export const SCENE_COLORS = {
   bubbleEdge: "#ccb9a8",
   bubbleShadow: "#675c58",
   bubbleText: "#34383b",
+  mouseAccent: "#385d56",
+  mouseTint: "#dce8dc",
   caps: "#e6b677",
   capsInk: "#54372b",
 } as const;

@@ -221,6 +221,8 @@ export function labelFor(code: string, layout: KeyboardLayout): string {
     };
     return names[code] ?? "鼠标";
   }
+  if (code === "WheelUp") return "向上滚动";
+  if (code === "WheelDown") return "向下滚动";
   if (code.startsWith("Wheel")) return "滚轮";
   if (code.startsWith("Numpad")) return code.slice(6);
   return code;

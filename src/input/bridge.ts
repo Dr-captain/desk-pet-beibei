@@ -1,4 +1,4 @@
-import type { InputFrame, Pulse } from "../pet/types";
+import { isWheelCode, type InputFrame, type Pulse } from "../pet/types";
 import { BASE_SCALE, STAGE, unscaleAbout } from "../scene/layout";
 import type { Settings } from "../settings/types";
 
@@ -176,6 +176,7 @@ class BrowserTransport implements Transport {
     });
 
     on(window, "wheel", (e) => {
+      if (!Number.isFinite(e.deltaY) || e.deltaY === 0) return;
       this.pulse(e.deltaY < 0 ? "WheelUp" : "WheelDown");
     });
 
@@ -201,7 +202,13 @@ class BrowserTransport implements Transport {
   }
 
   private pulse(code: string): void {
-    this.queue.push({ id: this.nextId, code, atMs: performance.now() });
+    const atMs = performance.now();
+    const last = this.queue.at(-1);
+    if (isWheelCode(code) && last?.code === code) {
+      last.atMs = atMs;
+      return;
+    }
+    this.queue.push({ id: this.nextId, code, atMs });
     this.nextId += 1;
     if (this.queue.length > 32) this.queue = this.queue.slice(-32);
   }

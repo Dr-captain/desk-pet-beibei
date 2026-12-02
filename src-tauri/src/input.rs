@@ -3,12 +3,13 @@
 //! 桌面宠物的画面完全由真实输入驱动，所以外壳这边只需要一个小而稳的采样线程：
 //! 固定间隔读取一次系统状态，把"这一刻按了哪些键"整理成快照，交给前端每帧拉取。
 //!
-//! 用状态轮询而不是事件回调，是因为它不需要处理回调线程的生命周期，
-//! 也不会在系统权限刚被授予时丢掉一整批事件——代价是最多一个采样周期的延迟。
+//! 键位与鼠标按钮用状态轮询。滚轮只有瞬时增量，由平台事件读取并写入同一队列。
 
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::sync::Weak;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -108,6 +109,76 @@ impl Inner {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[derive(Clone)]
+pub(crate) struct WheelInput {
+    inner: Weak<Mutex<Inner>>,
+    stop: Arc<AtomicBool>,
+    started: Instant,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+impl WheelInput {
+    /// 正数是向上滚动，负数是向下。这里只保留方向和当前时间。
+    pub(crate) fn record_vertical(&self, amount: f64) {
+        if !amount.is_finite() || amount == 0.0 || self.stop.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        let Ok(mut guard) = inner.lock() else { return };
+        let code = if amount > 0.0 { "WheelUp" } else { "WheelDown" };
+        let at = self.started.elapsed().as_millis() as u64;
+        // 同一批连续同向滚动只需要最后一次，给按键和反向事件留出队列容量。
+        if let Some(previous) = guard.pulses.back_mut().filter(|pulse| pulse.code == code) {
+            previous.at = at;
+        } else {
+            guard.push_pulse(code, at);
+        }
+    }
+}
+
+#[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
+mod wheel_tests {
+    use super::*;
+
+    #[test]
+    fn wheel_pulses_keep_direction_changes_and_other_input() {
+        let inner = Arc::new(Mutex::new(Inner::default()));
+        let input = WheelInput {
+            inner: Arc::downgrade(&inner),
+            stop: Arc::new(AtomicBool::new(false)),
+            started: Instant::now(),
+        };
+        input.record_vertical(0.0);
+        input.record_vertical(f64::NAN);
+        input.record_vertical(1.0);
+        input.record_vertical(0.25);
+        inner.lock().unwrap().push_pulse("KeyA", 0);
+        input.record_vertical(4.0);
+        input.record_vertical(-1.0);
+        input.stop.store(true, Ordering::Relaxed);
+        input.record_vertical(1.0);
+
+        let state = inner.lock().unwrap();
+        let events: Vec<_> = state
+            .pulses
+            .iter()
+            .map(|pulse| (pulse.id, pulse.code.as_str()))
+            .collect();
+        assert_eq!(
+            events,
+            vec![
+                (1, "WheelUp"),
+                (2, "KeyA"),
+                (3, "WheelUp"),
+                (4, "WheelDown")
+            ]
+        );
+    }
+}
+
 pub struct InputMonitor {
     inner: Arc<Mutex<Inner>>,
     stop: Arc<AtomicBool>,
@@ -139,7 +210,8 @@ impl InputMonitor {
                     if let Ok(mut guard) = worker_inner.lock() {
                         guard.cursor = sample.cursor;
                         #[cfg(target_os = "windows")]
-                        let detect_edges = cursor_available == Some(true) && sample.cursor_available;
+                        let detect_edges =
+                            cursor_available == Some(true) && sample.cursor_available;
                         #[cfg(not(target_os = "windows"))]
                         let detect_edges = true;
 
@@ -239,6 +311,15 @@ impl InputMonitor {
         self.handle
             .as_ref()
             .is_some_and(|handle| !handle.is_finished())
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) fn wheel_input(&self) -> WheelInput {
+        WheelInput {
+            inner: Arc::downgrade(&self.inner),
+            stop: Arc::clone(&self.stop),
+            started: self.started,
+        }
     }
 
     pub fn stop(&self) {

@@ -94,7 +94,7 @@ export class Renderer {
 
     // 键鼠叠在身体上，再画搭在键鼠上的爪子。
     this.keyboard.draw(ctx, settings, dpr, scale, pose.pressed, pose.flashes, now);
-    drawMouseDevice(ctx, pose);
+    drawMouseDevice(ctx, pose, settings.reducedMotion);
     if (pet.kind === "penguin") {
       drawPenguinFlippers(ctx, pet.flippers, KEYBOARD_TOP, pose);
     } else {

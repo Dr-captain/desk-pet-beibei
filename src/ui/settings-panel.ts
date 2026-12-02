@@ -210,9 +210,9 @@ export function mountSettingsPanel(
   appliers.push((settings) => { layoutSelect.value = settings.layout; });
 
   const keyboard = section(
-    "settings-keyboard", "键盘", layoutRow,
+    "settings-keyboard", "键鼠", layoutRow,
     makeToggle("key-labels", "键帽印字", "在桌宠的键盘上显示键名", (s) => s.showKeyLabels, (v) => ({ showKeyLabels: v })),
-    makeToggle("key-bubbles", "按键气泡", "按键时在桌宠旁显示键名", (s) => s.showKeyBubbles, (v) => ({ showKeyBubbles: v })),
+    makeToggle("key-bubbles", "输入提示", "显示键名、鼠标按键和滚动方向", (s) => s.showKeyBubbles, (v) => ({ showKeyBubbles: v })),
   );
   const behavior = section(
     "settings-behavior", "动效与隐私",

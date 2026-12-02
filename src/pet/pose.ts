@@ -9,10 +9,12 @@ import { isOnPet } from "./hit";
 import {
   bubbleLifetime,
   createPose,
+  isWheelCode,
   KEY_FLASH_MS,
   type InputFrame,
   type Pose,
   type Pulse,
+  type WheelCode,
 } from "./types";
 
 /** 单帧 dt 上限。从长时间挂起恢复时，没有它就会瞬移。 */
@@ -21,6 +23,7 @@ const DT_LIMIT = 0.15;
 const SLEEP_AFTER_MS = 60_000;
 const BUBBLE_LIMIT = 7;
 const GRIP_HOLD_MS = 450;
+const WHEEL_HIGHLIGHT_MS = 160;
 const MOUSE_WOBBLE_X = 9;
 const MOUSE_WOBBLE_Y = 16;
 const KEY_LIFT_PX = 16;
@@ -42,7 +45,7 @@ const EAR_FLICK_GAPS = [6.2, 8.6, 7.4];
 const EAR_FLICK_DURATION = 0.24;
 
 type EarSide = "left" | "right";
-type GripSource = "pointer" | "button";
+type GripSource = "pointer" | "button" | "wheel";
 
 interface KeyPress {
   id: number;
@@ -59,6 +62,12 @@ interface MotionSpan {
   startedAt: number;
 }
 
+interface WheelFeedback extends MotionSpan {
+  code: WheelCode;
+  lastAt: number;
+  reversals: number;
+}
+
 export class PoseEngine {
   readonly pose: Pose;
 
@@ -69,6 +78,7 @@ export class PoseEngine {
   private latestPress = new Map<string, KeyPress>();
   private lastActionAt = 0;
   private nextInputDelayLogAt = 0;
+  private nextWheelDelayLogAt = 0;
   private nextMotionId = 0;
   private sleepMotion: MotionSpan | null = null;
 
@@ -87,6 +97,7 @@ export class PoseEngine {
   private gripUntil = 0;
   private gripSource: GripSource = "pointer";
   private mouseReachMotion: MotionSpan | null = null;
+  private wheelFeedback: WheelFeedback | null = null;
 
   private readyUntil = 0;
   private keyDirection = 0;
@@ -117,6 +128,13 @@ export class PoseEngine {
   setSettings(settings: Settings): void {
     const previous = this.settings;
     this.settings = settings;
+    if (this.wheelFeedback && previous.showKeyBubbles !== settings.showKeyBubbles) {
+      logVisual("wheel-toast-setting", {
+        motionId: this.wheelFeedback.id,
+        visible: settings.showKeyBubbles,
+        source: "settings",
+      });
+    }
     if (previous.breed === settings.breed) return;
 
     const rigChanged = (previous.breed === "penguin") !== (settings.breed === "penguin");
@@ -177,18 +195,35 @@ export class PoseEngine {
     for (const pulse of frame.pulses) {
       if (pulse.id <= this.seenPulse) continue;
       this.seenPulse = pulse.id;
+      const age = now - pulse.atMs;
+      const present = age <= MAX_INPUT_DELAY_MS;
+      if (isWheelCode(pulse.code)) {
+        if (!trackingBlocked && present) {
+          this.lastActionAt = now;
+          this.noteWheel(pulse.code, now);
+          this.showMouseToast(pulse, now);
+        } else if (!trackingBlocked && now >= this.nextWheelDelayLogAt) {
+          logVisual("wheel-feedback-skipped", {
+            source: "input-snapshot", result: "expired", elapsedMs: Math.round(age),
+          });
+          this.nextWheelDelayLogAt = now + INPUT_DELAY_LOG_INTERVAL_MS;
+        }
+        continue;
+      }
       this.lastActionAt = now;
 
       // 以画面收到输入的那一帧起算，空闲时也能看见已经松开的短按。
-      const age = now - pulse.atMs;
-      const present = age <= MAX_INPUT_DELAY_MS;
       const at = present ? now : pulse.atMs;
       if (isKeyboardCode(pulse.code)) {
         this.latestPress.set(pulse.code, { id: pulse.id, at });
         if (present) pose.flashes.set(pulse.code, at);
         maxInputDelay = Math.max(maxInputDelay, age);
-      } else if (present && pulse.code.startsWith("Mouse")) {
-        this.holdMouse(now, "button");
+      } else if (pulse.code.startsWith("Mouse")) {
+        if (!trackingBlocked && present) {
+          this.holdMouse(now, "button");
+          this.showMouseToast(pulse, now);
+        }
+        continue;
       }
 
       if (!this.settings.showKeyBubbles) continue;
@@ -210,22 +245,10 @@ export class PoseEngine {
 
   private pushBubble(pulse: Pulse): void {
     const pose = this.pose;
-    const isWheel = pulse.code.startsWith("Wheel");
-    const anchor = isWheel
-      ? pose.mouse
-      : pawTargetFor(pulse.code, this.settings.layout) ?? {
-          x: CAT.centerX,
-          y: CAT.restRight.y,
-        };
-
-    // 连滚只保留一条，跟着光标走，不然一会儿就堆满屏幕
-    const last = pose.bubbles.length > 0 ? pose.bubbles[pose.bubbles.length - 1] : undefined;
-    if (isWheel && last !== undefined && last.code.startsWith("Wheel") && pulse.atMs - last.atMs < 700) {
-      last.atMs = pulse.atMs;
-      last.x = anchor.x;
-      last.y = anchor.y - 35;
-      return;
-    }
+    const anchor = pawTargetFor(pulse.code, this.settings.layout) ?? {
+      x: CAT.centerX,
+      y: CAT.restRight.y,
+    };
 
     pose.bubbles.push({
       id: pulse.id,
@@ -240,6 +263,78 @@ export class PoseEngine {
     }
   }
 
+  private showMouseToast(pulse: Pulse, now: number): void {
+    if (!this.settings.showKeyBubbles) return;
+    const current = this.pose.mouseToast;
+    if (current && now - current.atMs < bubbleLifetime(current.code)) {
+      current.code = pulse.code;
+      current.atMs = now;
+      return;
+    }
+    this.finishMouseToast(now, "expired");
+    const id = ++this.nextMotionId;
+    this.pose.mouseToast = { id, code: pulse.code, atMs: now };
+    logVisual("mouse-toast-shown", { motionId: id, source: "mouse-input" });
+  }
+
+  private finishMouseToast(now: number, result: "expired" | "privacy" | "paused" | "setting-disabled"): void {
+    const toast = this.pose.mouseToast;
+    if (!toast) return;
+    this.pose.mouseToast = undefined;
+    logVisual("mouse-toast-hidden", {
+      motionId: toast.id,
+      result,
+      sinceInputMs: Math.round(now - toast.atMs),
+    });
+  }
+
+  private noteWheel(code: WheelCode, now: number): void {
+    this.holdMouse(now, "wheel");
+    const previous = this.wheelFeedback;
+    if (previous && now - previous.lastAt < bubbleLifetime(previous.code)) {
+      if (previous.code !== code) previous.reversals += 1;
+      previous.code = code;
+      previous.lastAt = now;
+      return;
+    }
+
+    this.finishWheel(now, "completed");
+    this.wheelFeedback = { id: ++this.nextMotionId, startedAt: now, lastAt: now, code, reversals: 0 };
+    logVisual("wheel-feedback-started", {
+      motionId: this.wheelFeedback.id,
+      source: "input-snapshot",
+      showToast: this.settings.showKeyBubbles,
+    });
+  }
+
+  private finishWheel(now: number, result: "completed" | "privacy" | "paused"): void {
+    const feedback = this.wheelFeedback;
+    if (!feedback) return;
+    this.wheelFeedback = null;
+    this.pose.wheel = 0;
+    logVisual("wheel-feedback-ended", {
+      motionId: feedback.id,
+      result,
+      reversals: feedback.reversals,
+      elapsedMs: Math.round(now - feedback.startedAt),
+    });
+  }
+
+  private updateMouseFeedback(now: number): void {
+    const feedback = this.wheelFeedback;
+    if (feedback) {
+      const age = now - feedback.lastAt;
+      const strength = clamp(1 - age / WHEEL_HIGHLIGHT_MS, 0, 1);
+      this.pose.wheel = (feedback.code === "WheelUp" ? 1 : -1) * strength;
+      if (age >= bubbleLifetime(feedback.code)) this.finishWheel(now, "completed");
+    }
+    const toast = this.pose.mouseToast;
+    if (toast) {
+      if (!this.settings.showKeyBubbles) this.finishMouseToast(now, "setting-disabled");
+      else if (now - toast.atMs >= bubbleLifetime(toast.code)) this.finishMouseToast(now, "expired");
+    }
+  }
+
   resetInput(hard: boolean): void {
     const pose = this.pose;
 
@@ -250,6 +345,8 @@ export class PoseEngine {
     pose.buttons.clear();
     pose.flashes.clear();
     pose.bubbles = [];
+    pose.mouseToast = undefined;
+    pose.wheel = 0;
     this.latestPress.clear();
     this.readyUntil = 0;
     this.keyDirection = 0;
@@ -286,7 +383,12 @@ export class PoseEngine {
 
     pose.privacy = Boolean(frame?.privacy || frame?.systemPrivacy || this.settings.privacyMode);
     pose.paused = Boolean(frame?.paused || this.settings.paused);
-    if (pose.privacy || pose.paused) this.resetInput(true);
+    if (pose.privacy || pose.paused) {
+      const reason = pose.privacy ? "privacy" : "paused";
+      this.finishWheel(now, reason);
+      this.finishMouseToast(now, reason);
+      this.resetInput(true);
+    }
 
     pose.anonymousTyping = Boolean(
       this.settings.privacyMode &&
@@ -324,6 +426,7 @@ export class PoseEngine {
     const keyboardActive = now < this.readyUntil || pose.anonymousTyping;
 
     this.updateMouseReach(dt, now, frame);
+    this.updateMouseFeedback(now);
     this.updatePosture(dt, now, keyboardActive);
     this.updateTypingDiagnostics(now, keyboardActive);
 
@@ -454,7 +557,7 @@ export class PoseEngine {
   }
 
   private holdMouse(now: number, source: GripSource): void {
-    if (source === "button" || now >= this.gripUntil) this.gripSource = source;
+    if (source !== "pointer" || now >= this.gripUntil) this.gripSource = source;
     this.gripUntil = now + GRIP_HOLD_MS;
   }
 
@@ -784,6 +887,7 @@ export class PoseEngine {
     if (Math.abs(pose.headLean.x) > 0.5) return true;
     if (pose.petting > 0.03) return true;
     if (pose.mouseReach > 0.02) return true;
+    if (pose.mouseToast || pose.wheel !== 0) return true;
 
     // 爪子还在往目标上走或者还没回位，继续按满帧画
     return !this.pawsSettled;

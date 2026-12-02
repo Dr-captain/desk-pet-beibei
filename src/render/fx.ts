@@ -1,6 +1,7 @@
+import { clamp } from "../core/mathx";
 import { bubbleAlpha } from "../pet/pose";
-import type { Pose } from "../pet/types";
-import { KEYBOARD, MOUSE_DEVICE, projectBoard } from "../scene/layout";
+import { bubbleLifetime, type MouseToast, type Pose } from "../pet/types";
+import { BASE_SCALE, KEYBOARD, MOUSE_DEVICE, STAGE, projectBoard, unscaleAbout } from "../scene/layout";
 import { labelFor } from "../scene/keymap";
 import type { Settings } from "../settings/types";
 import { SCENE_COLORS } from "./palette";
@@ -34,7 +35,11 @@ export function drawSoftShadow(
 }
 
 /** 猫爪下面那只鼠标，位置由 pose.mouse 决定。 */
-export function drawMouseDevice(ctx: CanvasRenderingContext2D, pose: Pose): void {
+export function drawMouseDevice(
+  ctx: CanvasRenderingContext2D,
+  pose: Pose,
+  reducedMotion = false,
+): void {
   const { x, y } = pose.mouse;
 
   drawSoftShadow(ctx, x + 1, y + 23, 25, 7, 0.23);
@@ -88,10 +93,32 @@ export function drawMouseDevice(ctx: CanvasRenderingContext2D, pose: Pose): void
   ctx.fillStyle = pose.buttons.has("MouseMiddle") ? "#cb805e" : "#677d79";
   ctx.fill();
 
+  const strength = Math.abs(pose.wheel);
+  if (strength > 0.02 && !pose.privacy && !pose.paused) {
+    ctx.save();
+    ctx.clip();
+    ctx.globalAlpha *= strength;
+    ctx.fillStyle = SCENE_COLORS.mouseAccent;
+    ctx.fillRect(-2.7, -17, 5.4, 10.5);
+
+    // 将一格滚轮纹路限制在轮廓内。松开后让纹路沿原方向滚过一格。
+    const shift = reducedMotion ? 0 : -Math.sign(pose.wheel) * (1 - strength) * 3;
+    ctx.beginPath();
+    for (let y = -18.5; y <= -6.5; y += 3) {
+      ctx.moveTo(-1.7, y + shift);
+      ctx.lineTo(1.7, y + shift);
+    }
+    ctx.strokeStyle = SCENE_COLORS.mouseTint;
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
 const BUBBLE_FONT = '600 11px -apple-system, "PingFang SC", sans-serif';
+const BUBBLE_HEIGHT = 22;
 const bubbleWidths = new Map<string, number>();
 
 function bubbleWidth(ctx: CanvasRenderingContext2D, text: string): number {
@@ -101,6 +128,98 @@ function bubbleWidth(ctx: CanvasRenderingContext2D, text: string): number {
   const width = ctx.measureText(text).width + 18;
   bubbleWidths.set(text, width);
   return width;
+}
+
+function drawBubbleSurface(ctx: CanvasRenderingContext2D, left: number, top: number, width: number): void {
+  // 先垫一层暗色再叠亮面，气泡就有厚度了
+  ctx.beginPath();
+  ctx.roundRect(left, top + 3, width, BUBBLE_HEIGHT, 8);
+  ctx.fillStyle = SCENE_COLORS.bubbleShadow;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.roundRect(left, top, width, BUBBLE_HEIGHT, 8);
+  ctx.fillStyle = SCENE_COLORS.bubbleFace;
+  ctx.fill();
+  ctx.strokeStyle = SCENE_COLORS.bubbleEdge;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+}
+
+function drawMouseToastIcon(ctx: CanvasRenderingContext2D, x: number, y: number, code: string): void {
+  ctx.beginPath();
+  ctx.arc(x, y, 7, 0, Math.PI * 2);
+  ctx.fillStyle = SCENE_COLORS.mouseTint;
+  ctx.fill();
+
+  ctx.beginPath();
+  if (code === "WheelUp" || code === "WheelDown") {
+    const tip = code === "WheelUp" ? -3.5 : 3.5;
+    ctx.moveTo(x, y - tip);
+    ctx.lineTo(x, y + tip);
+    ctx.moveTo(x - 2.6, y);
+    ctx.lineTo(x, y + tip);
+    ctx.lineTo(x + 2.6, y);
+  } else {
+    ctx.roundRect(x - 3.2, y - 4.7, 6.4, 9.4, 2.5);
+    ctx.moveTo(x, y - 2.8);
+    ctx.lineTo(x, y - 0.4);
+  }
+  ctx.strokeStyle = SCENE_COLORS.mouseAccent;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+}
+
+function drawMouseToast(
+  ctx: CanvasRenderingContext2D,
+  pose: Pose,
+  toast: MouseToast,
+  settings: Settings,
+  now: number,
+): void {
+  const remaining = bubbleLifetime(toast.code) - Math.max(0, now - toast.atMs);
+  if (remaining <= 0) return;
+
+  const text = labelFor(toast.code, settings.layout);
+  const width = bubbleWidth(ctx, text) + 9;
+  const scale = settings.scale * BASE_SCALE;
+  // 扫到高缩放时鼠标会靠近舞台左缘。用实际画布边界限制提示的位置。
+  const left = unscaleAbout({ x: 6, y: 0 }, scale).x;
+  const right = unscaleAbout({ x: STAGE.width - 6, y: 0 }, scale).x;
+  const x = clamp(pose.mouse.x - width / 2, left, right - width);
+  const y = pose.mouse.y - 58;
+  const middle = y + BUBBLE_HEIGHT / 2;
+
+  ctx.save();
+  // 连续操作只续期，不能每收到一个事件就重新淡入。
+  ctx.globalAlpha = settings.reducedMotion ? 1 : Math.min(1, remaining / 160);
+  drawBubbleSurface(ctx, x, y, width);
+
+  // 尖角仍指向鼠标。提示被舞台边缘挤向右边时，尖角随鼠标移动。
+  const tipX = clamp(pose.mouse.x, x + 12, x + width - 12);
+  const bottom = y + BUBBLE_HEIGHT;
+  ctx.beginPath();
+  ctx.moveTo(tipX - 4.5, bottom + 2);
+  ctx.lineTo(tipX, bottom + 8);
+  ctx.lineTo(tipX + 4.5, bottom + 2);
+  ctx.fillStyle = SCENE_COLORS.bubbleShadow;
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(tipX - 4.5, bottom - 1);
+  ctx.lineTo(tipX, bottom + 5);
+  ctx.lineTo(tipX + 4.5, bottom - 1);
+  ctx.fillStyle = SCENE_COLORS.bubbleFace;
+  ctx.fill();
+  ctx.strokeStyle = SCENE_COLORS.bubbleEdge;
+  ctx.stroke();
+
+  drawMouseToastIcon(ctx, x + 12, middle, toast.code);
+  ctx.fillStyle = SCENE_COLORS.bubbleText;
+  ctx.font = BUBBLE_FONT;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x + 22, middle + 0.5);
+  ctx.restore();
 }
 
 export function drawBubbles(
@@ -125,19 +244,7 @@ export function drawBubbles(
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // 先垫一层暗色再叠亮面，气泡就有厚度了
-    ctx.beginPath();
-    ctx.roundRect(x - width / 2, y + 3, width, 22, 8);
-    ctx.fillStyle = SCENE_COLORS.bubbleShadow;
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.roundRect(x - width / 2, y, width, 22, 8);
-    ctx.fillStyle = SCENE_COLORS.bubbleFace;
-    ctx.fill();
-    ctx.strokeStyle = SCENE_COLORS.bubbleEdge;
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    drawBubbleSurface(ctx, x - width / 2, y, width);
 
     ctx.fillStyle = SCENE_COLORS.bubbleText;
     ctx.font = BUBBLE_FONT;
@@ -146,6 +253,10 @@ export function drawBubbles(
     ctx.fillText(text, x, y + 11.5);
 
     ctx.restore();
+  }
+
+  if (pose.mouseToast && !pose.privacy && !pose.paused) {
+    drawMouseToast(ctx, pose, pose.mouseToast, settings, now);
   }
 }
 

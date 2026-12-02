@@ -13,6 +13,12 @@ export interface Pulse {
   atMs: number;
 }
 
+export type WheelCode = "WheelUp" | "WheelDown";
+
+export function isWheelCode(code: string): code is WheelCode {
+  return code === "WheelUp" || code === "WheelDown";
+}
+
 /** 一帧的输入快照。坐标已经换算到舞台逻辑坐标系。 */
 export interface InputFrame {
   cursor: Pt;
@@ -33,6 +39,8 @@ export interface Bubble {
   x: number;
   y: number;
 }
+
+export type MouseToast = Pick<Bubble, "id" | "code" | "atMs">;
 
 export type Paw = SpringBody;
 
@@ -74,6 +82,10 @@ export interface Pose {
   /** code → 最近一次按下时间，用于键帽亮起 */
   flashes: Map<string, number>;
   bubbles: Bubble[];
+  /** 一个鼠标提示位，点击或反向滚动时替换上一条。 */
+  mouseToast?: MouseToast;
+  /** 滚轮反馈强度，正数向上，负数向下。 */
+  wheel: number;
   privacy: boolean;
   paused: boolean;
   anonymousTyping: boolean;
@@ -107,6 +119,7 @@ export function createPose(rest: { restLeft: Pt; restRight: Pt } = CAT): Pose {
     buttons: new Set(),
     flashes: new Map(),
     bubbles: [],
+    wheel: 0,
     privacy: false,
     paused: false,
     anonymousTyping: false,
@@ -116,5 +129,5 @@ export function createPose(rest: { restLeft: Pt; restRight: Pt } = CAT): Pose {
 
 /** 气泡停留时长：滚轮刷得多，给短一点，避免堆叠。 */
 export function bubbleLifetime(code: string): number {
-  return code.startsWith("Wheel") ? 800 : 1150;
+  return isWheelCode(code) ? 950 : 1150;
 }

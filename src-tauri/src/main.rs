@@ -15,6 +15,8 @@ mod drag;
 mod input;
 mod interaction_log;
 mod settings;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod wheel;
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -197,12 +199,18 @@ fn pet_visual_log(
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Win32 每个进程只能为同类 Raw Input 设备指定一个接收窗口。
+    #[cfg(target_os = "windows")]
+    let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
+    builder
         .setup(|app| {
             let loaded = Settings::load();
             let started = Instant::now();
             let monitor = InputMonitor::start();
             let running = monitor.is_running();
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            let wheel_input = monitor.wheel_input();
             app.manage(AppState {
                 settings: Mutex::new(loaded.clone()),
                 monitor,
@@ -219,6 +227,8 @@ fn main() {
                     "elapsedMs": started.elapsed().as_millis(),
                 }),
             );
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            wheel::setup(app.handle(), wheel_input);
             desktop_menu::setup(app.handle());
 
             #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -257,6 +267,12 @@ fn main() {
             pet_stop,
             pet_visual_log
         ])
-        .run(tauri::generate_context!())
-        .expect("桌宠启动失败");
+        .build(tauri::generate_context!())
+        .expect("桌宠启动失败")
+        .run(|_app, _event| {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            if matches!(_event, tauri::RunEvent::Exit) {
+                wheel::shutdown(_app);
+            }
+        });
 }
