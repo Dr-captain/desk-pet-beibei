@@ -27,11 +27,12 @@ Desk Pet 是一款支持 macOS 和 Windows 的桌宠。你敲键盘时，它会�
 
 ## 安装与使用
 
+从发布页下载对应系统的安装包。 [下载 Desk Pet](https://github.com/poto-aa/desk-pet/releases/latest)
+
 ### Windows 10 / 11（x64）
 
-1. 登录 GitHub，打开最近一次成功的 **Windows x64** 构建，在 **Artifacts** 中下载 `desk-pet-windows-x64`。 [Windows x64 构建记录](https://github.com/poto-aa/desk-pet/actions/workflows/windows.yml)
-2. 解压下载的 ZIP，运行里面的 `-setup.exe`。如果电脑缺少 WebView2，安装程序会尝试联网安装。 [Tauri 的 WebView2 安装说明](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options)
-3. 启动 Desk Pet 后，右键桌宠或任务栏通知区域的桌宠图标，选择「设置…」。图标可能折叠在通知区域的上箭头菜单里。
+1. 下载并运行 `-setup.exe`。如果电脑缺少 WebView2，安装程序会尝试联网安装。 [Tauri 的 WebView2 安装说明](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options)
+2. 启动 Desk Pet 后，右键桌宠或任务栏通知区域的桌宠图标，选择「设置…」。图标可能折叠在通知区域的上箭头菜单里。
 
 在「设置 → 桌面」可关闭「显示通知区域图标」。隐藏图标时会同时关闭点击穿透，可右键桌宠重新打开设置。
 
