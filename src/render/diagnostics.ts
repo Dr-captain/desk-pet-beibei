@@ -1,6 +1,5 @@
 import { tauriInternals } from "../input/bridge";
 
-const FEATURE = "[desk-pet.visual]";
 const SESSION = Date.now().toString(36);
 export const CHARACTER_ARTWORK_VERSION = 7;
 let storageUnavailable = false;
@@ -11,14 +10,31 @@ export function logVisual(
   fields: Record<string, string | number | boolean> = {},
   level: "info" | "warn" | "error" = "info",
 ): void {
-  console[level](FEATURE, event, fields);
+  writeLog("[desk-pet.visual]", event, fields, level);
+}
+
+export function logInteraction(
+  event: string,
+  fields: Record<string, string | number | boolean> = {},
+  level: "info" | "warn" | "error" = "info",
+): void {
+  writeLog("[desk-pet.interaction]", event, fields, level);
+}
+
+function writeLog(
+  feature: string,
+  event: string,
+  fields: Record<string, string | number | boolean>,
+  level: "info" | "warn" | "error",
+): void {
+  console[level](feature, event, fields);
   const ipc = tauriInternals();
   if (!ipc || storageUnavailable) return;
 
   const entry = JSON.stringify({
     time: new Date().toISOString(),
     session: SESSION,
-    feature: FEATURE,
+    feature,
     event,
     level,
     ...fields,
@@ -26,6 +42,6 @@ export function logVisual(
   void ipc.invoke("pet_visual_log", { entry }).catch((error: unknown) => {
     if (storageUnavailable) return;
     storageUnavailable = true;
-    console.warn(FEATURE, "native-log-unavailable", error);
+    console.warn(feature, "native-log-unavailable", error);
   });
 }

@@ -61,6 +61,10 @@ html:not(.in-desktop) .pet-stage {
   touch-action: none;
 }
 
+.pet-canvas.is-dragging {
+  cursor: grabbing;
+}
+
 /* ------------------------------------------------------------ 设置窗口 */
 
 body.settings-window {

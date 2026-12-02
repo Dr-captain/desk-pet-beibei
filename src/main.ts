@@ -1,5 +1,6 @@
 import "./ui/styles.css";
-import { createTransport } from "./input/bridge";
+import { createTransport, tauriInternals } from "./input/bridge";
+import { mountDesktopControls } from "./input/desktop-controls";
 import { PoseEngine } from "./pet/pose";
 import { CHARACTER_ARTWORK_VERSION, logVisual } from "./render/diagnostics";
 import { FrameLoop } from "./render/frame-loop";
@@ -8,8 +9,8 @@ import { STAGE } from "./scene/layout";
 import { loadSettings, onRemoteSettings } from "./settings/store";
 import type { Settings } from "./settings/types";
 
-const DESKTOP = "__TAURI_INTERNALS__" in window;
-if (DESKTOP) document.documentElement.classList.add("in-desktop");
+const ipc = tauriInternals();
+if (ipc) document.documentElement.classList.add("in-desktop");
 
 const app = document.querySelector<HTMLElement>("#app");
 if (!app) throw new Error("缺少挂载点 #app");
@@ -35,13 +36,15 @@ function settingsForMotion(): Settings {
 let renderSettings = settingsForMotion();
 
 logVisual("scene-initializing", {
-  source: DESKTOP ? "desktop" : "browser",
+  source: ipc ? "desktop" : "browser",
   breed: settings.breed,
   artworkVersion: CHARACTER_ARTWORK_VERSION,
 });
 const renderer = new Renderer(canvas);
 const engine = new PoseEngine(renderSettings);
 const transport = createTransport(canvas, settings);
+const desktopControls = ipc && mountDesktopControls(canvas, ipc);
+desktopControls?.setEnabled(!settings.clickThrough);
 
 let previousFrameAt = performance.now();
 let disposed = false;
@@ -89,6 +92,7 @@ function applyMotionSettings(): void {
 
 const stopSync = onRemoteSettings((next) => {
   settings = next;
+  desktopControls?.setEnabled(!next.clickThrough);
   transport.pushSettings(next);
   applyMotionSettings();
 });
@@ -104,16 +108,18 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) loop.wake();
 });
 
-// 右键打开设置，和桌面宠物的习惯一致
-stage.addEventListener("contextmenu", (event) => {
-  event.preventDefault();
-  transport.openSettings();
-});
+if (!desktopControls) {
+  stage.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    transport.openSettings();
+  });
+}
 
 window.addEventListener("beforeunload", () => {
   disposed = true;
   loop.stop();
   systemMotion.removeEventListener("change", applyMotionSettings);
+  desktopControls?.dispose();
   transport.dispose();
   stopSync();
 });

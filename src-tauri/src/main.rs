@@ -5,11 +5,12 @@
 // 2. 采样全局键鼠，供前端每帧拉取；
 // 3. 读写设置。
 
+mod drag;
+mod desktop_menu;
 mod input;
+mod interaction_log;
 mod settings;
 
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::sync::Mutex;
 
 use input::{InputMonitor, Snapshot};
@@ -20,6 +21,7 @@ struct AppState {
     settings: Mutex<Settings>,
     monitor: InputMonitor,
     visual_log: Mutex<()>,
+    drag: Mutex<Option<drag::Drag>>,
 }
 
 /// 前端每帧拉一次。返回的坐标已经换算成窗口内的 CSS 像素。
@@ -50,6 +52,9 @@ fn pet_update_settings(
     }
 
     // 点击穿透要落到窗口层，前端只能提需求
+    if payload.click_through {
+        drag::cancel(&window, &state, "click-through");
+    }
     let _ = window.set_ignore_cursor_events(payload.click_through);
 
     Ok(())
@@ -65,15 +70,13 @@ fn pet_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-fn pet_open_settings(app: tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("settings") {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+fn pet_open_settings(app: tauri::AppHandle) -> Result<(), String> {
+    desktop_menu::open_settings(&app, "webview")
 }
 
 #[tauri::command]
-fn pet_stop(state: State<'_, AppState>) {
+fn pet_stop(state: State<'_, AppState>, window: WebviewWindow) {
+    drag::cancel(&window, &state, "window-unloaded");
     state.monitor.stop();
 }
 
@@ -87,18 +90,7 @@ fn pet_visual_log(
     if window.label() != "pet" || entry.len() > 2048 || entry.contains(['\n', '\r']) {
         return Err("Invalid visual log entry".into());
     }
-    let _guard = state.visual_log.lock().map_err(|e| e.to_string())?;
-    let dir = window.path().app_log_dir().map_err(|e| e.to_string())?;
-    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("visual.log"))
-        .map_err(|e| e.to_string())?;
-    if file.metadata().map_err(|e| e.to_string())?.len() >= 128 * 1024 {
-        file.set_len(0).map_err(|e| e.to_string())?;
-    }
-    writeln!(file, "{entry}").map_err(|e| e.to_string())
+    interaction_log::append(window.app_handle(), &state, &entry)
 }
 
 fn main() {
@@ -109,12 +101,8 @@ fn main() {
                 settings: Mutex::new(loaded.clone()),
                 monitor: InputMonitor::start(),
                 visual_log: Mutex::new(()),
+                drag: Mutex::new(None),
             });
-
-            // 设置窗口先藏起来，等用户右键再叫出来
-            if let Some(window) = app.get_webview_window("settings") {
-                let _ = window.hide();
-            }
 
             // 桌宠窗口始终保持透明置顶且不可聚焦，
             // 这样点它不会把当前正在用的应用切走。
@@ -122,6 +110,7 @@ fn main() {
                 let _ = window.set_always_on_top(true);
                 let _ = window.set_ignore_cursor_events(loaded.click_through);
             }
+            desktop_menu::setup(app.handle());
 
             Ok(())
         })
@@ -130,6 +119,10 @@ fn main() {
             pet_settings,
             pet_update_settings,
             pet_open_settings,
+            desktop_menu::pet_open_context_menu,
+            drag::pet_start_drag,
+            drag::pet_move_drag,
+            drag::pet_end_drag,
             pet_stop,
             pet_visual_log
         ])

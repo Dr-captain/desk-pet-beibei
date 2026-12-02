@@ -39,7 +39,7 @@ interface RawSnapshot {
   capsLock: boolean;
 }
 
-interface TauriInternals {
+export interface TauriInternals {
   invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
 }
 
