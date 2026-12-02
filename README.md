@@ -65,6 +65,10 @@ Windows 版的键鼠跟随在正常登录的桌面中无需单独授权。锁屏
 
 macOS 进入系统安全输入时，桌宠会自动闭眼并暂停采样和显示按键。系统退出安全输入后，桌宠会自动恢复。覆盖范围取决于当前应用是否启用系统安全输入。 [Apple 安全输入说明](https://developer.apple.com/library/archive/technotes/tn2150/_index.html)
 
+### 键盘敲击声
+
+桌面版跟随按键时会播放机械键盘录音。在「设置 → 键鼠 → 敲键音量」可调节音量，调至 0% 即可静音。暂停跟随、开启隐私模式或进入系统安全输入时，敲击声会自动暂停。
+
 ## 本地开发
 
 ### 浏览器预览
@@ -143,3 +147,5 @@ cargo tauri build --target x86_64-pc-windows-msvc -- --locked
 ## 许可证
 
 Desk Pet 使用 [MIT 许可证](LICENSE)。
+
+机械键盘录音由 bigmonmulgrew 录制，采用 CC0 许可。随应用附带的版本经过裁剪、单声道混合和音量调整。 [Freesound 原始录音](https://freesound.org/people/bigmonmulgrew/sounds/378085/)

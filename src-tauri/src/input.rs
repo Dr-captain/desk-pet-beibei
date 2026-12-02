@@ -14,6 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use crate::{keyboard_sound::KeyboardSound, settings::Settings};
+
 /// 采样周期。比一帧略短，保证 60fps 时每一帧都能拿到新数据。
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(8);
 
@@ -121,6 +124,8 @@ struct Inner {
     held_keys_after_privacy: u128,
     held_buttons_after_privacy: u8,
     previous_sample: Sample,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    keyboard_sound: Option<KeyboardSound>,
     #[cfg(target_os = "macos")]
     keyboard_granted: Option<bool>,
     #[cfg(target_os = "macos")]
@@ -149,13 +154,24 @@ impl Inner {
         #[cfg(not(target_os = "macos"))]
         let detect_key_edges = detect_edges;
 
+        let mut pressed_keys = 0;
         // 恢复采样时先建立按住状态的基线，再检测新按下事件。
         for (index, code) in TRACKED_KEYS.iter().enumerate() {
             let down = sample.key_bits & (1u128 << index) != 0;
             let was = self.previous_sample.key_bits & (1u128 << index) != 0;
             if detect_key_edges && down && !was {
                 self.push_pulse(code, now_ms);
-                self.typing_until = Some(Instant::now() + TYPING_HOLD);
+                pressed_keys += 1;
+            }
+        }
+        if pressed_keys > 0 {
+            self.typing_until = Some(Instant::now() + TYPING_HOLD);
+        }
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        {
+            self.sync_keyboard_sound_input();
+            if let Some(sound) = self.keyboard_sound.as_ref().filter(|_| pressed_keys > 0) {
+                sound.play(pressed_keys);
             }
         }
 
@@ -183,6 +199,23 @@ impl Inner {
         self.previous_sample = sample;
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn sync_keyboard_sound_input(&mut self) {
+        #[cfg(target_os = "macos")]
+        let unavailable =
+            (self.keyboard_granted != Some(true)).then_some("input-monitoring-unavailable");
+        #[cfg(target_os = "windows")]
+        let unavailable =
+            (self.cursor_available != Some(true)).then_some("input-desktop-unavailable");
+        if let Some(sound) = &mut self.keyboard_sound {
+            sound.set_input_blocked(if self.system_privacy {
+                Some("system-input-privacy")
+            } else {
+                unavailable
+            });
+        }
+    }
+
     #[cfg(target_os = "windows")]
     fn update_cursor_availability(&mut self, available: bool) -> bool {
         let detect_edges = self.cursor_available == Some(true) && available;
@@ -205,6 +238,8 @@ impl Inner {
         }
         self.system_privacy = active;
         if active {
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            self.sync_keyboard_sound_input();
             self.privacy_episode += 1;
             self.keys.clear();
             self.buttons.clear();
@@ -571,6 +606,24 @@ impl InputMonitor {
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) fn start_keyboard_sound(&self, app: &tauri::AppHandle, settings: &Settings) {
+        let sound = KeyboardSound::start(app, settings);
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.keyboard_sound = Some(sound);
+            inner.sync_keyboard_sound_input();
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) fn update_keyboard_sound(&self, settings: &Settings) {
+        if let Ok(mut inner) = self.inner.lock() {
+            if let Some(sound) = &mut inner.keyboard_sound {
+                sound.update_settings(settings);
+            }
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) fn wheel_input(&self) -> WheelInput {
         WheelInput {
             inner: Arc::downgrade(&self.inner),
@@ -581,6 +634,10 @@ impl InputMonitor {
 
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.keyboard_sound = None;
+        }
     }
 }
 

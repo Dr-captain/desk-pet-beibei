@@ -5,10 +5,8 @@
 
 // 桌宠外壳：一个无边框、不抢焦点的透明窗口 + 一个设置窗口。
 //
-// 画面全部在前端用 Canvas 画，这里只做三件事：
-// 1. 把窗口摆成"贴在桌面上的一层"；
-// 2. 采样全局键鼠，供前端每帧拉取；
-// 3. 读写设置。
+// 前端用 Canvas 绘制画面。原生外壳管理桌宠窗口和设置，
+// 采样全局键鼠以驱动按键音效，并把输入快照交给前端。
 
 mod bundle_assets;
 mod desktop_menu;
@@ -16,6 +14,8 @@ mod drag;
 mod input;
 mod input_permission;
 mod interaction_log;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod keyboard_sound;
 #[cfg(target_os = "macos")]
 mod macos_cursor;
 mod pointer_passthrough;
@@ -181,6 +181,8 @@ fn update_settings(app: &tauri::AppHandle, mut next: Settings) -> Result<Setting
         drag::cancel(&window, &state, "click-through");
     }
     *state.settings.lock().map_err(|error| error.to_string())? = next.clone();
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    state.monitor.update_keyboard_sound(&next);
     Ok(next)
 }
 
@@ -264,6 +266,10 @@ fn main() {
                 visual_log: Mutex::new(()),
                 drag: Mutex::new(None),
             });
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            app.state::<AppState>()
+                .monitor
+                .start_keyboard_sound(app.handle(), &loaded);
             interaction_log::log(
                 app.handle(),
                 "settings-bundle-entry",

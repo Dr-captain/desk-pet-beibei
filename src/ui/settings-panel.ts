@@ -115,6 +115,45 @@ export function mountSettingsPanel(
     return row;
   };
 
+  const makePercentageSlider = (
+    id: string,
+    labelText: string,
+    key: "scale" | "volume",
+    min: number,
+    max: number,
+    saveOn: "input" | "change",
+  ): HTMLElement => {
+    const row = el("div", "settings-row size-row");
+    const label = el("label");
+    label.htmlFor = id;
+    label.textContent = labelText;
+    const value = el("output", "size-value");
+    value.setAttribute("for", id);
+    value.setAttribute("aria-hidden", "true");
+    const input = el("input", "size-slider");
+    input.id = id;
+    input.type = "range";
+    input.min = String(min);
+    input.max = String(max);
+    input.step = "0.01";
+
+    const showValue = (): void => {
+      const amount = input.valueAsNumber;
+      const percentage = amount === 0 ? "静音" : `${Math.round(amount * 100)}%`;
+      input.setAttribute("aria-valuetext", percentage);
+      value.textContent = percentage;
+    };
+
+    input.addEventListener("input", showValue);
+    input.addEventListener(saveOn, () => commit({ [key]: input.valueAsNumber }));
+    appliers.push((settings) => {
+      input.value = String(settings[key]);
+      showValue();
+    });
+    row.append(label, input, value);
+    return row;
+  };
+
   const header = el("header", "panel-header");
   const title = el("h1");
   title.textContent = "桌宠设置";
@@ -162,29 +201,7 @@ export function mountSettingsPanel(
     appliers.push((settings) => { radio.checked = settings.breed === breed; });
   }
 
-  const scaleRow = el("div", "settings-row size-row");
-  const scaleLabel = el("label");
-  scaleLabel.htmlFor = "pet-size";
-  scaleLabel.textContent = "桌宠大小";
-  const scaleValue = el("output", "size-value");
-  scaleValue.setAttribute("for", "pet-size");
-  scaleValue.setAttribute("aria-hidden", "true");
-  const scale = el("input", "size-slider");
-  scale.id = "pet-size";
-  scale.type = "range";
-  scale.min = String(SCALE_MIN);
-  scale.max = String(SCALE_MAX);
-  scale.step = "0.01";
-  scale.addEventListener("input", () => {
-    commit({ scale: Number(scale.value) });
-  });
-  scaleRow.append(scaleLabel, scale, scaleValue);
-  appliers.push((settings) => {
-    const percentage = `${Math.round(settings.scale * 100)}%`;
-    scale.value = String(settings.scale);
-    scale.setAttribute("aria-valuetext", percentage);
-    scaleValue.textContent = percentage;
-  });
+  const scaleRow = makePercentageSlider("pet-size", "桌宠大小", "scale", SCALE_MIN, SCALE_MAX, "input");
 
   const desktopRows: HTMLElement[] = [];
   if (statusIcon) {
@@ -225,6 +242,7 @@ export function mountSettingsPanel(
     "settings-keyboard", "键鼠", layoutRow,
     makeToggle("key-labels", "键帽印字", "在桌宠的键盘上显示键名", (s) => s.showKeyLabels, (v) => ({ showKeyLabels: v })),
     makeToggle("key-bubbles", "输入提示", "显示键名、鼠标按键和滚动方向", (s) => s.showKeyBubbles, (v) => ({ showKeyBubbles: v })),
+    ...(statusIcon ? [makePercentageSlider("keyboard-sound-volume", "敲键音量", "volume", 0, 1, "change")] : []),
   );
   const monitoringStatus = el("span", "toggle-hint");
   monitoringStatus.setAttribute("role", "status");

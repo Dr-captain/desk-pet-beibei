@@ -1,6 +1,6 @@
 [package]
 name = "desk-pet"
-version = "0.1.2"
+version = "0.3.0"
 description = "A desktop companion that reacts to keyboard and mouse activity"
 edition = "2021"
 rust-version = "1.77"
@@ -12,6 +12,9 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+rodio = { version = "0.21.1", default-features = false, features = ["playback", "hound"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

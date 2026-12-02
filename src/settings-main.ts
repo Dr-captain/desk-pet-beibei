@@ -101,6 +101,7 @@ async function flushSettings(): Promise<void> {
     const next = pending;
     pending = undefined;
     const breedChanged = next.breed !== saved.breed;
+    const volumeChanged = next.volume !== saved.volume;
     const requestId = ++nextRequestId;
     const started = performance.now();
     if (breedChanged) {
@@ -108,21 +109,41 @@ async function flushSettings(): Promise<void> {
         requestId, source, previousBreed: saved.breed, breed: next.breed,
       });
     }
+    if (volumeChanged) {
+      logInteraction("keyboard-sound-settings-save-started", {
+        requestId, source, previousVolume: saved.volume, volume: next.volume,
+      });
+    }
     try {
       saved = await saveSettings(next);
+      const elapsedMs = Math.round(performance.now() - started);
       if (breedChanged) {
         logInteraction("settings-character-save-finished", {
-          requestId, source, breed: saved.breed, result: "saved",
-          elapsedMs: Math.round(performance.now() - started),
+          requestId, source, breed: saved.breed, result: "saved", elapsedMs,
+        });
+      }
+      if (volumeChanged) {
+        logInteraction("keyboard-sound-settings-save-finished", {
+          requestId, source, volume: saved.volume, result: "saved", elapsedMs,
         });
       }
       panel.setSaveError(false);
     } catch (error) {
-      logInteraction(breedChanged ? "settings-character-save-finished" : "settings-update-failed", {
-        requestId, source, breed: next.breed, result: "failed", retryQueued: pending !== undefined,
+      const failure = {
+        requestId, source, result: "failed", retryQueued: pending !== undefined,
         elapsedMs: Math.round(performance.now() - started),
         error: error instanceof Error ? error.message : String(error),
-      }, "warn");
+      };
+      if (breedChanged || !volumeChanged) {
+        logInteraction(breedChanged ? "settings-character-save-finished" : "settings-update-failed", {
+          ...failure, breed: next.breed,
+        }, "warn");
+      }
+      if (volumeChanged) {
+        logInteraction("keyboard-sound-settings-save-finished", {
+          ...failure, volume: next.volume,
+        }, "warn");
+      }
       if (!pending) panel.setSaveError(true);
     }
   }
