@@ -44,6 +44,25 @@ struct AppState {
 fn pet_poll(state: State<'_, AppState>, window: WebviewWindow) -> Snapshot {
     let mut snapshot = state.monitor.drain();
 
+    for transition in snapshot.system_privacy_transitions.drain(..) {
+        interaction_log::log(
+            window.app_handle(),
+            if transition.active {
+                "system-input-privacy-started"
+            } else {
+                "system-input-privacy-ended"
+            },
+            json!({
+                "source": "input-sampler",
+                "platform": std::env::consts::OS,
+                "operationId": transition.episode,
+                "result": if transition.active { "protected" } else { "restored" },
+                "reason": transition.reason,
+                "atMs": transition.at_ms,
+            }),
+        );
+    }
+
     #[cfg(target_os = "macos")]
     if let Some(transition) = snapshot.keyboard_permission_transition {
         interaction_log::log(
@@ -235,7 +254,7 @@ fn main() {
         .setup(move |app| {
             let loaded = Settings::load();
             let started = Instant::now();
-            let monitor = InputMonitor::start();
+            let monitor = InputMonitor::start(app.handle());
             let running = monitor.is_running();
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             let wheel_input = monitor.wheel_input();

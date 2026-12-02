@@ -22,6 +22,7 @@ const TYPING_HOLD: Duration = Duration::from_millis(420);
 
 /// 最多保留多少条待取事件。前端一次只取走一帧，堆太多说明已经跟不上了。
 const MAX_QUEUE: usize = 32;
+const MAX_PRIVACY_TRANSITIONS: usize = 16;
 
 #[derive(Debug, Clone, Copy, Default, Serialize)]
 pub struct Point {
@@ -51,12 +52,22 @@ pub struct Snapshot {
     pub privacy: bool,
     pub system_privacy: bool,
     pub caps_lock: bool,
+    #[serde(skip)]
+    pub system_privacy_transitions: Vec<SystemPrivacyTransition>,
     #[cfg(target_os = "macos")]
     #[serde(skip)]
     pub keyboard_permission_transition: Option<KeyboardPermissionTransition>,
     #[cfg(target_os = "windows")]
     #[serde(skip)]
     pub windows_cursor_transition: Option<CursorTransition>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SystemPrivacyTransition {
+    pub episode: u64,
+    pub active: bool,
+    pub reason: &'static str,
+    pub at_ms: u64,
 }
 
 #[cfg(target_os = "macos")]
@@ -86,6 +97,7 @@ impl Default for Snapshot {
             privacy: false,
             system_privacy: false,
             caps_lock: false,
+            system_privacy_transitions: Vec::new(),
             #[cfg(target_os = "macos")]
             keyboard_permission_transition: None,
             #[cfg(target_os = "windows")]
@@ -103,13 +115,135 @@ struct Inner {
     typing_until: Option<Instant>,
     caps_lock: bool,
     next_id: u64,
+    system_privacy: bool,
+    privacy_episode: u64,
+    privacy_transitions: VecDeque<SystemPrivacyTransition>,
+    held_keys_after_privacy: u128,
+    held_buttons_after_privacy: u8,
+    previous_sample: Sample,
+    #[cfg(target_os = "macos")]
+    keyboard_granted: Option<bool>,
     #[cfg(target_os = "macos")]
     keyboard_permission_transition: Option<KeyboardPermissionTransition>,
+    #[cfg(target_os = "windows")]
+    cursor_available: Option<bool>,
     #[cfg(target_os = "windows")]
     cursor_transition: Option<CursorTransition>,
 }
 
 impl Inner {
+    fn publish_sample(&mut self, mut sample: Sample, now_ms: u64) {
+        self.cursor = sample.cursor;
+        self.filter_protected_input(&mut sample, now_ms);
+        #[cfg(target_os = "windows")]
+        let detect_edges = self.update_cursor_availability(sample.cursor_available);
+        #[cfg(not(target_os = "windows"))]
+        let detect_edges = true;
+        #[cfg(target_os = "macos")]
+        let detect_key_edges = {
+            let detect =
+                self.update_keyboard_permission(self.keyboard_granted, sample.keyboard_granted);
+            self.keyboard_granted = Some(sample.keyboard_granted);
+            detect
+        };
+        #[cfg(not(target_os = "macos"))]
+        let detect_key_edges = detect_edges;
+
+        // 恢复采样时先建立按住状态的基线，再检测新按下事件。
+        for (index, code) in TRACKED_KEYS.iter().enumerate() {
+            let down = sample.key_bits & (1u128 << index) != 0;
+            let was = self.previous_sample.key_bits & (1u128 << index) != 0;
+            if detect_key_edges && down && !was {
+                self.push_pulse(code, now_ms);
+                self.typing_until = Some(Instant::now() + TYPING_HOLD);
+            }
+        }
+
+        for (index, code) in TRACKED_BUTTONS.iter().enumerate() {
+            let down = sample.button_bits & (1u8 << index) != 0;
+            let was = self.previous_sample.button_bits & (1u8 << index) != 0;
+            if detect_edges && down && !was {
+                self.push_pulse(code, now_ms);
+            }
+        }
+
+        self.keys = TRACKED_KEYS
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| sample.key_bits & (1u128 << i) != 0)
+            .map(|(_, code)| *code)
+            .collect();
+        self.buttons = TRACKED_BUTTONS
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| sample.button_bits & (1u8 << i) != 0)
+            .map(|(_, code)| *code)
+            .collect();
+        self.caps_lock = sample.caps_lock;
+        self.previous_sample = sample;
+    }
+
+    #[cfg(target_os = "windows")]
+    fn update_cursor_availability(&mut self, available: bool) -> bool {
+        let detect_edges = self.cursor_available == Some(true) && available;
+        if self.cursor_available != Some(available) {
+            self.cursor_available = Some(available);
+            let change = self.cursor_transition.get_or_insert_with(Default::default);
+            change.available = available;
+            if !available {
+                change.interruptions = change.interruptions.saturating_add(1);
+                self.pulses.clear();
+                self.typing_until = None;
+            }
+        }
+        detect_edges
+    }
+
+    fn set_system_privacy(&mut self, active: bool, reason: &'static str, now_ms: u64) {
+        if self.system_privacy == active {
+            return;
+        }
+        self.system_privacy = active;
+        if active {
+            self.privacy_episode += 1;
+            self.keys.clear();
+            self.buttons.clear();
+            self.pulses.clear();
+            self.typing_until = None;
+            self.caps_lock = false;
+        }
+        self.privacy_transitions.push_back(SystemPrivacyTransition {
+            episode: self.privacy_episode,
+            active,
+            reason,
+            at_ms: now_ms,
+        });
+        if self.privacy_transitions.len() > MAX_PRIVACY_TRANSITIONS {
+            self.privacy_transitions.pop_front();
+        }
+    }
+
+    fn filter_protected_input(&mut self, sample: &mut Sample, now_ms: u64) {
+        if sample.system_privacy {
+            self.set_system_privacy(true, "secure-event-input", now_ms);
+            sample.key_bits = 0;
+            sample.button_bits = 0;
+            sample.caps_lock = false;
+            return;
+        }
+
+        if self.system_privacy {
+            // 忽略退出安全输入时仍按着的键和按钮，直到各自被松开。
+            self.held_keys_after_privacy = sample.key_bits;
+            self.held_buttons_after_privacy = sample.button_bits;
+            self.set_system_privacy(false, "unprotected-sample", now_ms);
+        }
+        self.held_keys_after_privacy &= sample.key_bits;
+        self.held_buttons_after_privacy &= sample.button_bits;
+        sample.key_bits &= !self.held_keys_after_privacy;
+        sample.button_bits &= !self.held_buttons_after_privacy;
+    }
+
     #[cfg(target_os = "macos")]
     fn update_keyboard_permission(&mut self, was_granted: Option<bool>, granted: bool) -> bool {
         if was_granted != Some(granted) {
@@ -161,6 +295,9 @@ impl WheelInput {
             return;
         };
         let Ok(mut guard) = inner.lock() else { return };
+        if guard.system_privacy {
+            return;
+        }
         let code = if amount > 0.0 { "WheelUp" } else { "WheelDown" };
         let at = self.started.elapsed().as_millis() as u64;
         // 同一批连续同向滚动只需要最后一次，给按键和反向事件留出队列容量。
@@ -210,6 +347,101 @@ mod wheel_tests {
             ]
         );
     }
+
+    #[test]
+    fn wheel_events_are_ignored_during_protected_input() {
+        let inner = Arc::new(Mutex::new(Inner::default()));
+        let input = WheelInput {
+            inner: Arc::downgrade(&inner),
+            stop: Arc::new(AtomicBool::new(false)),
+            started: Instant::now(),
+        };
+        inner
+            .lock()
+            .unwrap()
+            .set_system_privacy(true, "secure-event-input", 0);
+        input.record_vertical(1.0);
+        assert!(inner.lock().unwrap().pulses.is_empty());
+
+        inner
+            .lock()
+            .unwrap()
+            .set_system_privacy(false, "unprotected-sample", 1);
+        input.record_vertical(-1.0);
+        assert_eq!(inner.lock().unwrap().pulses[0].code, "WheelDown");
+    }
+}
+
+#[cfg(test)]
+mod system_privacy_tests {
+    use super::*;
+
+    #[test]
+    fn protection_clears_queue_and_masks_held_input_until_release() {
+        let mut inner = Inner {
+            keys: vec!["KeyA"],
+            buttons: vec!["MouseLeft"],
+            typing_until: Some(Instant::now()),
+            caps_lock: true,
+            ..Inner::default()
+        };
+        inner.push_pulse("KeyA", 1);
+        inner.push_pulse("MouseLeft", 1);
+        let mut protected = Sample {
+            system_privacy: true,
+            key_bits: 1,
+            button_bits: 1,
+            caps_lock: true,
+            ..Sample::default()
+        };
+        inner.filter_protected_input(&mut protected, 2);
+        assert!(inner.system_privacy);
+        assert!(inner.keys.is_empty());
+        assert!(inner.buttons.is_empty());
+        assert!(inner.pulses.is_empty());
+        assert!(inner.typing_until.is_none());
+        assert!(!inner.caps_lock);
+        assert_eq!((protected.key_bits, protected.button_bits), (0, 0));
+        assert!(!protected.caps_lock);
+        inner.filter_protected_input(&mut protected, 3);
+        assert_eq!(inner.privacy_transitions.len(), 1);
+
+        let mut resumed = Sample {
+            key_bits: 1,
+            button_bits: 1,
+            ..Sample::default()
+        };
+        inner.filter_protected_input(&mut resumed, 4);
+        assert!(!inner.system_privacy);
+        assert_eq!((resumed.key_bits, resumed.button_bits), (0, 0));
+        let mut new_press = Sample {
+            key_bits: 0b11,
+            button_bits: 0b11,
+            ..Sample::default()
+        };
+        inner.filter_protected_input(&mut new_press, 5);
+        assert_eq!((new_press.key_bits, new_press.button_bits), (0b10, 0b10));
+        inner.filter_protected_input(&mut Sample::default(), 6);
+        let mut pressed_again = Sample {
+            key_bits: 1,
+            button_bits: 1,
+            ..Sample::default()
+        };
+        inner.filter_protected_input(&mut pressed_again, 7);
+        assert_eq!((pressed_again.key_bits, pressed_again.button_bits), (1, 1));
+        let transitions: Vec<_> = inner
+            .privacy_transitions
+            .iter()
+            .map(|change| (change.episode, change.active, change.reason, change.at_ms))
+            .collect();
+        assert_eq!(
+            transitions,
+            [
+                (1, true, "secure-event-input", 2),
+                (1, false, "unprotected-sample", 4)
+            ]
+        );
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -244,98 +476,34 @@ pub struct InputMonitor {
 }
 
 impl InputMonitor {
-    pub fn start() -> Self {
+    pub fn start(_app: &tauri::AppHandle) -> Self {
         let inner = Arc::new(Mutex::new(Inner::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let started = Instant::now();
 
         let worker_inner = Arc::clone(&inner);
         let worker_stop = Arc::clone(&stop);
+        #[cfg(target_os = "macos")]
+        let app = _app.clone();
 
         let handle = thread::Builder::new()
             .name("input-sampler".into())
             .spawn(move || {
-                let mut sampler = platform::Sampler::default();
-                let mut previous = Sample::default();
                 #[cfg(target_os = "macos")]
-                let mut keyboard_granted = None;
-                #[cfg(target_os = "windows")]
-                let mut cursor_available = None;
+                platform::run(app, worker_inner, worker_stop, started);
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let mut sampler = platform::Sampler::default();
 
-                while !worker_stop.load(Ordering::Relaxed) {
-                    let sample = sampler.poll();
-                    let now_ms = started.elapsed().as_millis() as u64;
+                    while !worker_stop.load(Ordering::Relaxed) {
+                        let sample = sampler.poll();
+                        let now_ms = started.elapsed().as_millis() as u64;
 
-                    if let Ok(mut guard) = worker_inner.lock() {
-                        guard.cursor = sample.cursor;
-                        #[cfg(target_os = "windows")]
-                        let detect_edges =
-                            cursor_available == Some(true) && sample.cursor_available;
-                        #[cfg(not(target_os = "windows"))]
-                        let detect_edges = true;
-
-                        #[cfg(target_os = "macos")]
-                        let detect_key_edges = {
-                            let detect = guard.update_keyboard_permission(
-                                keyboard_granted,
-                                sample.keyboard_granted,
-                            );
-                            keyboard_granted = Some(sample.keyboard_granted);
-                            detect
-                        };
-                        #[cfg(not(target_os = "macos"))]
-                        let detect_key_edges = detect_edges;
-
-                        #[cfg(target_os = "windows")]
-                        if cursor_available != Some(sample.cursor_available) {
-                            cursor_available = Some(sample.cursor_available);
-                            let change =
-                                guard.cursor_transition.get_or_insert_with(Default::default);
-                            change.available = sample.cursor_available;
-                            if !change.available {
-                                change.interruptions = change.interruptions.saturating_add(1);
-                                guard.pulses.clear();
-                                guard.typing_until = None;
-                            }
+                        if let Ok(mut guard) = worker_inner.lock() {
+                            guard.publish_sample(sample, now_ms);
                         }
-
-                        // 只在状态翻转时产生一次按下事件。恢复采样时先建立按住状态的基线。
-                        for (index, code) in TRACKED_KEYS.iter().enumerate() {
-                            let down = sample.key_bits & (1u128 << index) != 0;
-                            let was = previous.key_bits & (1u128 << index) != 0;
-                            if detect_key_edges && down && !was {
-                                guard.push_pulse(code, now_ms);
-                                guard.typing_until = Some(Instant::now() + TYPING_HOLD);
-                            }
-                        }
-
-                        for (index, code) in TRACKED_BUTTONS.iter().enumerate() {
-                            let down = sample.button_bits & (1u8 << index) != 0;
-                            let was = previous.button_bits & (1u8 << index) != 0;
-                            if detect_edges && down && !was {
-                                guard.push_pulse(code, now_ms);
-                            }
-                        }
-
-                        guard.keys = TRACKED_KEYS
-                            .iter()
-                            .enumerate()
-                            .filter(|(i, _)| sample.key_bits & (1u128 << i) != 0)
-                            .map(|(_, code)| *code)
-                            .collect();
-
-                        guard.buttons = TRACKED_BUTTONS
-                            .iter()
-                            .enumerate()
-                            .filter(|(i, _)| sample.button_bits & (1u8 << i) != 0)
-                            .map(|(_, code)| *code)
-                            .collect();
-
-                        guard.caps_lock = sample.caps_lock;
+                        thread::sleep(SAMPLE_INTERVAL);
                     }
-
-                    previous = sample;
-                    thread::sleep(SAMPLE_INTERVAL);
                 }
             })
             .ok();
@@ -352,8 +520,16 @@ impl InputMonitor {
     pub fn drain(&self) -> Snapshot {
         let now = self.started.elapsed().as_millis() as u64;
         let Ok(mut guard) = self.inner.lock() else {
-            return Snapshot::default();
+            return Snapshot {
+                system_privacy: true,
+                ..Snapshot::default()
+            };
         };
+        // 安全输入可能在后台采样后、前端取事件前开启。
+        #[cfg(target_os = "macos")]
+        if platform::system_privacy_active() {
+            guard.set_system_privacy(true, "secure-event-input", now);
+        }
 
         let pulses: Vec<Pulse> = guard.pulses.drain(..).collect();
         let typing_active = guard
@@ -369,10 +545,10 @@ impl InputMonitor {
             pulses,
             typing_active,
             paused: false,
-            // 密码框识别需要辅助功能权限，这里留成显式钩子而不是猜
             privacy: false,
-            system_privacy: false,
+            system_privacy: guard.system_privacy,
             caps_lock: guard.caps_lock,
+            system_privacy_transitions: guard.privacy_transitions.drain(..).collect(),
             #[cfg(target_os = "macos")]
             keyboard_permission_transition: guard.keyboard_permission_transition.take(),
             #[cfg(target_os = "windows")]
@@ -429,6 +605,7 @@ struct Sample {
     key_bits: u128,
     button_bits: u8,
     caps_lock: bool,
+    system_privacy: bool,
     #[cfg(target_os = "macos")]
     keyboard_granted: bool,
     #[cfg(target_os = "windows")]
@@ -439,10 +616,14 @@ struct Sample {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::Sample;
+    use super::{Inner, Sample, SAMPLE_INTERVAL};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
     use std::time::{Duration, Instant};
 
     const PERMISSION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+    const SAMPLE_TIMEOUT: Duration = Duration::from_millis(48);
 
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
@@ -451,29 +632,92 @@ mod platform {
         fn CGEventSourceFlagsState(state: i32) -> u64;
     }
 
+    #[link(name = "Carbon", kind = "framework")]
+    extern "C" {
+        // HIToolbox 的 public CarbonEventsCore.h 使用 unsigned char 表示 Boolean。
+        fn IsSecureEventInputEnabled() -> u8;
+    }
+
+    pub(super) fn system_privacy_active() -> bool {
+        // CarbonEventsCore.h 将此 API 标记为非线程安全。调用必须留在 AppKit 主线程。
+        if objc2::MainThreadMarker::new().is_none() {
+            return true;
+        }
+        unsafe { IsSecureEventInputEnabled() != 0 }
+    }
+
     /// kCGEventSourceStateCombinedSessionState
     const COMBINED_SESSION: i32 = 0;
     /// kCGEventFlagMaskAlphaShift
     const ALPHA_SHIFT: u64 = 0x0001_0000;
 
-    #[derive(Default)]
-    pub struct Sampler {
-        keyboard_granted: bool,
-        next_permission_check: Option<Instant>,
-    }
-
-    impl Sampler {
-        pub fn poll(&mut self) -> Sample {
+    pub(super) fn run(
+        app: tauri::AppHandle,
+        inner: Arc<Mutex<Inner>>,
+        stopped: Arc<AtomicBool>,
+        started: Instant,
+    ) {
+        let pending = Arc::new(AtomicBool::new(false));
+        let mut scheduled_at = started;
+        let mut next_permission_check = started;
+        let mut keyboard_granted = false;
+        while !stopped.load(Ordering::Relaxed) {
             let now = Instant::now();
-            if self.next_permission_check.map_or(true, |next| now >= next) {
-                self.next_permission_check = Some(now + PERMISSION_CHECK_INTERVAL);
-                self.keyboard_granted = crate::input_permission::is_granted();
+            if now >= next_permission_check {
+                keyboard_granted = crate::input_permission::is_granted();
+                next_permission_check = now + PERMISSION_CHECK_INTERVAL;
             }
-            poll(self.keyboard_granted)
+            if !pending.swap(true, Ordering::AcqRel) {
+                scheduled_at = now;
+                let sample_inner = Arc::clone(&inner);
+                let sample_pending = Arc::clone(&pending);
+                let sample_stopped = Arc::clone(&stopped);
+                // 采样与发布在同一个主线程回调中，取快照时不会覆盖更新的安全状态。
+                let scheduled = app.run_on_main_thread(move || {
+                    if let Ok(mut state) = sample_inner.lock() {
+                        if !sample_stopped.load(Ordering::Relaxed) {
+                            let sample = poll(keyboard_granted);
+                            state.publish_sample(sample, started.elapsed().as_millis() as u64);
+                        }
+                        sample_pending.store(false, Ordering::Release);
+                    } else {
+                        sample_pending.store(false, Ordering::Release);
+                    }
+                });
+                if scheduled.is_err() {
+                    pending.store(false, Ordering::Release);
+                    if let Ok(mut state) = inner.lock() {
+                        state.set_system_privacy(
+                            true,
+                            "sample-dispatch-failed",
+                            started.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+            } else if scheduled_at.elapsed() >= SAMPLE_TIMEOUT {
+                if let Ok(mut state) = inner.lock() {
+                    if pending.load(Ordering::Acquire) {
+                        state.set_system_privacy(
+                            true,
+                            "sample-timeout",
+                            started.elapsed().as_millis() as u64,
+                        );
+                    }
+                }
+            }
+            thread::sleep(SAMPLE_INTERVAL);
         }
     }
 
     fn poll(keyboard_granted: bool) -> Sample {
+        let protected = || Sample {
+            keyboard_granted,
+            system_privacy: true,
+            ..Sample::default()
+        };
+        if system_privacy_active() {
+            return protected();
+        }
         let mut sample = Sample {
             keyboard_granted,
             ..Sample::default()
@@ -497,6 +741,9 @@ mod platform {
             }
         }
 
+        if system_privacy_active() {
+            return protected();
+        }
         sample
     }
 

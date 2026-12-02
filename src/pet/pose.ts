@@ -163,10 +163,21 @@ export class PoseEngine {
   // ---------------------------------------------------------------- 输入
 
   receive(frame: InputFrame, now: number): void {
+    const wasSystemProtected = this.frame?.systemPrivacy === true;
     this.frame = frame;
+    if (frame.systemPrivacy) {
+      // 即使收到了排队的旧快照，也不能显示或重播保护期间的按键。
+      for (const pulse of frame.pulses) this.seenPulse = Math.max(this.seenPulse, pulse.id);
+      return;
+    }
+    if (wasSystemProtected) {
+      this.capsOn = frame.capsLock;
+      this.lastActionAt = now;
+    }
+
     const pose = this.pose;
     const trackingBlocked =
-      frame.privacy || frame.systemPrivacy || this.settings.privacyMode || frame.paused || this.settings.paused;
+      frame.privacy || this.settings.privacyMode || frame.paused || this.settings.paused;
 
     if (frame.capsLock !== this.capsOn) {
       if (!trackingBlocked) {
@@ -497,6 +508,11 @@ export class PoseEngine {
         : this.settings.reducedMotion ? "reduced-motion"
         : "hover";
       this.finishBlink(reason);
+    }
+
+    if (this.frame?.systemPrivacy) {
+      pose.closed = 1;
+      return;
     }
 
     if (pose.time >= this.nextBlinkAt) {
