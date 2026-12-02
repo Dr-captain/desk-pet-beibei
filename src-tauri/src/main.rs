@@ -16,6 +16,8 @@ mod drag;
 mod input;
 mod input_permission;
 mod interaction_log;
+#[cfg(target_os = "macos")]
+mod macos_cursor;
 mod settings;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod wheel;
@@ -31,6 +33,8 @@ use tauri::{Manager, State, WebviewWindow};
 struct AppState {
     settings: Mutex<Settings>,
     monitor: InputMonitor,
+    #[cfg(target_os = "macos")]
+    cursor_tracker: Mutex<macos_cursor::CursorTracker>,
     visual_log: Mutex<()>,
     drag: Mutex<Option<drag::Drag>>,
 }
@@ -68,6 +72,12 @@ fn pet_poll(state: State<'_, AppState>, window: WebviewWindow) -> Snapshot {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        snapshot.cursor = macos_cursor::sample(&window, &state.cursor_tracker, snapshot.now);
+    }
+
+    #[cfg(not(target_os = "macos"))]
     if let (Ok(origin), Ok(scale)) = (window.outer_position(), window.scale_factor()) {
         if scale > 0.0 {
             snapshot.cursor.x = (snapshot.cursor.x - origin.x as f64) / scale;
@@ -232,6 +242,8 @@ fn main() {
             app.manage(AppState {
                 settings: Mutex::new(loaded.clone()),
                 monitor,
+                #[cfg(target_os = "macos")]
+                cursor_tracker: Mutex::new(macos_cursor::CursorTracker::default()),
                 visual_log: Mutex::new(()),
                 drag: Mutex::new(None),
             });

@@ -439,30 +439,16 @@ struct Sample {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{Point, Sample};
-    use std::ffi::c_void;
+    use super::Sample;
     use std::time::{Duration, Instant};
 
     const PERMISSION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
-    type CGEventRef = *mut c_void;
-    type CGEventSourceRef = *mut c_void;
-
-    #[repr(C)]
-    #[derive(Clone, Copy, Default)]
-    struct CGPoint {
-        x: f64,
-        y: f64,
-    }
-
     #[link(name = "CoreGraphics", kind = "framework")]
     extern "C" {
-        fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
-        fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
         fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
         fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
         fn CGEventSourceFlagsState(state: i32) -> u64;
-        fn CFRelease(cf: *const c_void);
     }
 
     /// kCGEventSourceStateCombinedSessionState
@@ -492,19 +478,6 @@ mod platform {
             keyboard_granted,
             ..Sample::default()
         };
-
-        // 光标用全局坐标返回，由命令层换算到窗口内
-        unsafe {
-            let event = CGEventCreate(std::ptr::null_mut());
-            if !event.is_null() {
-                let location = CGEventGetLocation(event);
-                sample.cursor = Point {
-                    x: location.x,
-                    y: location.y,
-                };
-                CFRelease(event as *const c_void);
-            }
-        }
 
         if keyboard_granted {
             for (index, keycode) in KEYCODES.iter().enumerate() {
