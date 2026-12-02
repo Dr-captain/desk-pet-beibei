@@ -101,7 +101,8 @@ async function flushSettings(): Promise<void> {
     const next = pending;
     pending = undefined;
     const breedChanged = next.breed !== saved.breed;
-    const volumeChanged = next.volume !== saved.volume;
+    const soundChanged = next.keyboardSoundEnabled !== saved.keyboardSoundEnabled
+      || next.volume !== saved.volume;
     const requestId = ++nextRequestId;
     const started = performance.now();
     if (breedChanged) {
@@ -109,9 +110,11 @@ async function flushSettings(): Promise<void> {
         requestId, source, previousBreed: saved.breed, breed: next.breed,
       });
     }
-    if (volumeChanged) {
+    if (soundChanged) {
       logInteraction("keyboard-sound-settings-save-started", {
-        requestId, source, previousVolume: saved.volume, volume: next.volume,
+        requestId, source,
+        previousEnabled: saved.keyboardSoundEnabled, enabled: next.keyboardSoundEnabled,
+        previousVolume: saved.volume, volume: next.volume,
       });
     }
     try {
@@ -122,9 +125,9 @@ async function flushSettings(): Promise<void> {
           requestId, source, breed: saved.breed, result: "saved", elapsedMs,
         });
       }
-      if (volumeChanged) {
+      if (soundChanged) {
         logInteraction("keyboard-sound-settings-save-finished", {
-          requestId, source, volume: saved.volume, result: "saved", elapsedMs,
+          requestId, source, enabled: saved.keyboardSoundEnabled, volume: saved.volume, result: "saved", elapsedMs,
         });
       }
       panel.setSaveError(false);
@@ -134,14 +137,14 @@ async function flushSettings(): Promise<void> {
         elapsedMs: Math.round(performance.now() - started),
         error: error instanceof Error ? error.message : String(error),
       };
-      if (breedChanged || !volumeChanged) {
+      if (breedChanged || !soundChanged) {
         logInteraction(breedChanged ? "settings-character-save-finished" : "settings-update-failed", {
           ...failure, breed: next.breed,
         }, "warn");
       }
-      if (volumeChanged) {
+      if (soundChanged) {
         logInteraction("keyboard-sound-settings-save-finished", {
-          ...failure, volume: next.volume,
+          ...failure, enabled: next.keyboardSoundEnabled, volume: next.volume,
         }, "warn");
       }
       if (!pending) panel.setSaveError(true);

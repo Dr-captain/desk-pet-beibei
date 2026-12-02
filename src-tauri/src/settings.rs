@@ -18,6 +18,7 @@ pub struct Settings {
     pub handover_animation: bool,
     pub show_menu_bar_icon: bool,
     pub click_through: bool,
+    pub keyboard_sound_enabled: bool,
     pub volume: f64,
 }
 
@@ -35,6 +36,7 @@ impl Default for Settings {
             handover_animation: true,
             show_menu_bar_icon: true,
             click_through: false,
+            keyboard_sound_enabled: true,
             volume: 0.6,
         }
     }
@@ -124,5 +126,18 @@ mod tests {
         let restored: Settings = serde_json::from_str(&saved).unwrap();
         assert_eq!(restored, settings);
         assert!(!restored.show_menu_bar_icon);
+    }
+
+    #[test]
+    fn legacy_keyboard_sound_enabled_and_off_setting_round_trips_with_volume() {
+        let mut settings: Settings = serde_json::from_str(r#"{"volume":0.25}"#).unwrap();
+        assert!(settings.keyboard_sound_enabled);
+        settings.keyboard_sound_enabled = false;
+
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert_eq!(saved["keyboardSoundEnabled"], false);
+        let restored: Settings = serde_json::from_value(saved).unwrap();
+        assert_eq!(restored, settings);
+        assert_eq!(restored.volume, 0.25);
     }
 }

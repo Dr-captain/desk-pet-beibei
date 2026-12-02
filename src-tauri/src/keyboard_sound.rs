@@ -34,7 +34,9 @@ struct Policy {
 impl Policy {
     fn apply_settings(&mut self, settings: &Settings) {
         self.volume = settings.volume.clamp(0.0, 1.0) as f32;
-        self.settings_block = if settings.privacy_mode {
+        self.settings_block = if !settings.keyboard_sound_enabled {
+            Some("disabled")
+        } else if settings.privacy_mode {
             Some("privacy-mode")
         } else if settings.paused {
             Some("paused")
@@ -145,7 +147,7 @@ impl KeyboardSound {
             return;
         }
         if previous.blocked().is_some() != self.policy.blocked().is_some() {
-            // 切换隐私或静音后，先前排队的按键不能在恢复后重播。
+            // 暂停音效前已排队的按键不能在恢复后重播。
             self.policy.generation += 1;
         }
         *self.worker_policy.lock().unwrap() = self.policy;
@@ -383,6 +385,7 @@ fn run(
                 json!({
                     "source": "settings-and-input", "generation": current.generation,
                     "result": current.blocked().unwrap_or("enabled"),
+                    "settingsBlock": current.settings_block,
                     "volume": current.volume, "cancelledVoices": cancelled,
                 }),
             );
@@ -470,4 +473,32 @@ fn run(
 fn log(app: &AppHandle, event: &str, mut fields: Value) {
     fields["sample"] = json!(SAMPLE_NAME);
     interaction_log::log(app, event, fields);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Policy, Settings};
+
+    #[test]
+    fn toggling_keyboard_sound_preserves_volume_and_privacy_block() {
+        let mut settings = Settings {
+            keyboard_sound_enabled: false,
+            volume: 0.25,
+            ..Settings::default()
+        };
+        let mut policy = Policy::default();
+        policy.apply_settings(&settings);
+        assert_eq!(policy.blocked(), Some("disabled"));
+        assert_eq!(policy.volume, 0.25);
+
+        settings.keyboard_sound_enabled = true;
+        settings.privacy_mode = true;
+        policy.apply_settings(&settings);
+        assert_eq!(policy.blocked(), Some("privacy-mode"));
+
+        settings.privacy_mode = false;
+        policy.apply_settings(&settings);
+        assert_eq!(policy.blocked(), None);
+        assert_eq!(policy.volume, 0.25);
+    }
 }

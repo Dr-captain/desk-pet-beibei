@@ -74,6 +74,11 @@ export function mountSettingsPanel(
     if (current.breed !== previous.breed) {
       logInteraction("settings-character-selected", { source: "gallery", previousBreed: previous.breed, breed: current.breed });
     }
+    if (current.keyboardSoundEnabled !== previous.keyboardSoundEnabled) {
+      logInteraction("keyboard-sound-toggled", {
+        source: "settings-toggle", enabled: current.keyboardSoundEnabled, volume: current.volume,
+      });
+    }
     onChange(current);
   };
 
@@ -242,7 +247,16 @@ export function mountSettingsPanel(
     "settings-keyboard", "键鼠", layoutRow,
     makeToggle("key-labels", "键帽印字", "在桌宠的键盘上显示键名", (s) => s.showKeyLabels, (v) => ({ showKeyLabels: v })),
     makeToggle("key-bubbles", "输入提示", "显示键名、鼠标按键和滚动方向", (s) => s.showKeyBubbles, (v) => ({ showKeyBubbles: v })),
-    ...(statusIcon ? [makePercentageSlider("keyboard-sound-volume", "敲键音量", "volume", 0, 1, "change")] : []),
+    ...(statusIcon ? [
+      makeToggle(
+        "keyboard-sound",
+        "机械键盘音效",
+        "按下键盘时播放敲击声",
+        (s) => s.keyboardSoundEnabled,
+        (v) => ({ keyboardSoundEnabled: v }),
+      ),
+      makePercentageSlider("keyboard-sound-volume", "敲键音量", "volume", 0, 1, "change"),
+    ] : []),
   );
   const monitoringStatus = el("span", "toggle-hint");
   monitoringStatus.setAttribute("role", "status");
