@@ -31,12 +31,16 @@ export function projectedPath(project: Project, start: Point, segments: Curve[],
 }
 
 const PERSPECTIVE = 420;
+/** Domi 正面看人时略微歪头，绘制和抚摸判定共用这个角度。 */
+export const DOMI_HEAD_TILT = -0.06;
 
-export function headFrame(yaw: number, pitch: number): HeadFrame {
+export function headFrame(yaw: number, pitch: number, roll = 0): HeadFrame {
   const cy = Math.cos(yaw);
   const sy = Math.sin(yaw);
   const cp = Math.cos(pitch);
   const sp = Math.sin(pitch);
+  const cr = Math.cos(roll);
+  const sr = Math.sin(roll);
 
   return {
     project(x: number, y: number, z = 0): Pt {
@@ -48,7 +52,7 @@ export function headFrame(yaw: number, pitch: number): HeadFrame {
 
       // 越靠近观众越大
       const scale = 1 / (1 + z2 / PERSPECTIVE);
-      return { x: x1 * scale, y: y1 * scale };
+      return { x: (x1 * cr - y1 * sr) * scale, y: (x1 * sr + y1 * cr) * scale };
     },
   };
 }

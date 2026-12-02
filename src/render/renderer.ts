@@ -63,6 +63,7 @@ export class Renderer {
     const previous = this.renderedSettings;
     const appearanceChanged =
       previous?.breed !== settings.breed ||
+      previous.scale !== settings.scale ||
       previous.layout !== settings.layout ||
       previous.showKeyLabels !== settings.showKeyLabels ||
       previous.reducedMotion !== settings.reducedMotion ||
