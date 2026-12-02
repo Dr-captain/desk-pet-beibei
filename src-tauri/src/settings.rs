@@ -1,0 +1,87 @@
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+
+/// 和前端 `src/settings/types.ts` 里的 Settings 一一对应。
+/// 字段名用 camelCase 直通，避免两边各写一遍转换。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub breed: String,
+    pub scale: f64,
+    pub layout: String,
+    pub show_key_labels: bool,
+    pub show_key_bubbles: bool,
+    pub privacy_mode: bool,
+    pub paused: bool,
+    pub reduced_motion: bool,
+    pub handover_animation: bool,
+    pub click_through: bool,
+    pub volume: f64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            breed: "charcoal".into(),
+            scale: 1.0,
+            layout: "ansi".into(),
+            show_key_labels: false,
+            show_key_bubbles: true,
+            privacy_mode: false,
+            paused: false,
+            reduced_motion: false,
+            handover_animation: true,
+            click_through: false,
+            volume: 0.6,
+        }
+    }
+}
+
+fn config_path() -> Option<PathBuf> {
+    let base = dirs_config_root()?;
+    Some(base.join("dev.deskpet.app").join("settings.json"))
+}
+
+/// 配置目录。只用标准库，不为一行路径再引一个依赖。
+fn dirs_config_root() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(PathBuf::from(home).join("Library").join("Application Support"))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let appdata = std::env::var_os("APPDATA")?;
+        Some(PathBuf::from(appdata))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(PathBuf::from(home).join(".config"))
+    }
+}
+
+impl Settings {
+    pub fn load() -> Self {
+        let Some(path) = config_path() else {
+            return Self::default();
+        };
+        let Ok(raw) = fs::read_to_string(&path) else {
+            return Self::default();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = config_path() else { return };
+        if let Some(parent) = path.parent() {
+            if fs::create_dir_all(parent).is_err() {
+                return;
+            }
+        }
+        if let Ok(raw) = serde_json::to_string_pretty(self) {
+            let _ = fs::write(path, raw);
+        }
+    }
+}

@@ -1,0 +1,235 @@
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  color: #31453a;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+}
+
+/* 浏览器预览时垫一层桌面感的底色；进了外壳就完全透明 */
+html:not(.in-desktop) body:not(.settings-window) {
+  background: radial-gradient(ellipse at 42% 36%, #f7f3eb 0%, #e9e7df 60%, #daddd7 100%);
+}
+
+html:not(.in-desktop) .pet-stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  /* Align the visible artwork, which sits below the center of its transparent canvas. */
+  transform: translate(-256px, -292px) scale(var(--preview-scale, 1));
+  transform-origin: 256px 292px;
+}
+
+@media (max-width: 340px), (max-height: 300px) {
+  html:not(.in-desktop) .pet-stage {
+    --preview-scale: 0.76;
+  }
+}
+
+#app {
+  display: block;
+}
+
+.stage-shell {
+  width: max-content;
+}
+
+.pet-stage {
+  position: relative;
+  isolation: isolate;
+  user-select: none;
+}
+
+.pet-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  touch-action: none;
+}
+
+/* ------------------------------------------------------------ 设置窗口 */
+
+body.settings-window {
+  height: 100%;
+  overflow-y: auto;
+  background: #f4f6f2;
+}
+
+.settings-window #app {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 20px 20px 32px;
+  min-width: 0;
+}
+
+.panel-header h1 {
+  margin: 0 0 4px;
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.panel-header p {
+  margin: 0;
+  font-size: 12px;
+  color: #7a8a80;
+}
+
+.panel-section {
+  padding: 14px 16px 8px;
+  border: 1px solid #e3e9e1;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(40, 60, 48, 0.05);
+  /* 窄窗口下不要让控件的最小宽度把整张卡片撑开 */
+  min-width: 0;
+}
+
+.panel-section h2 {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: #8b9b91;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 0;
+  border-bottom: 1px solid #f1f4ef;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.field:last-of-type {
+  border-bottom: none;
+}
+
+.field input[type="range"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: #6aa87b;
+}
+
+.field-value {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #7a8a80;
+}
+
+.field select {
+  font: inherit;
+  font-size: 13px;
+  padding: 5px 8px;
+  border: 1px solid #dde4da;
+  border-radius: 8px;
+  background: #fbfdfa;
+  color: inherit;
+}
+
+.hint {
+  margin: 4px 0 10px;
+  font-size: 11px;
+  color: #97a59c;
+}
+
+/* ------------------------------------------------------------ 开关 */
+
+.toggle {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 0;
+  border-bottom: 1px solid #f1f4ef;
+  cursor: pointer;
+}
+
+.toggle:last-child {
+  border-bottom: none;
+}
+
+.toggle input {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+}
+
+.toggle-track {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border-radius: 999px;
+  background: #d9dfd7;
+  transition: background 0.15s ease;
+}
+
+.toggle-track::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(40, 60, 48, 0.28);
+  transition: transform 0.15s ease;
+}
+
+.toggle input:checked + .toggle-track {
+  background: #6aa87b;
+}
+
+.toggle input:checked + .toggle-track::after {
+  transform: translateX(14px);
+}
+
+.toggle input:focus-visible + .toggle-track {
+  outline: 2px solid #78ad85;
+  outline-offset: 2px;
+}
+
+.toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toggle-name {
+  font-size: 13px;
+}
+
+.toggle-hint {
+  font-size: 11px;
+  color: #85958b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toggle-track,
+  .toggle-track::after {
+    transition: none;
+  }
+}

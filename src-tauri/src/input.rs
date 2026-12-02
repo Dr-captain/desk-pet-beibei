@@ -1,0 +1,392 @@
+//! 全局键鼠采样。
+//!
+//! 桌面宠物的画面完全由真实输入驱动，所以外壳这边只需要一个小而稳的采样线程：
+//! 固定间隔读取一次系统状态，把"这一刻按了哪些键"整理成快照，交给前端每帧拉取。
+//!
+//! 用状态轮询而不是事件回调，是因为它不需要处理回调线程的生命周期，
+//! 也不会在系统权限刚被授予时丢掉一整批事件——代价是最多一个采样周期的延迟。
+
+use serde::Serialize;
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// 采样周期。比一帧略短，保证 60fps 时每一帧都能拿到新数据。
+const SAMPLE_INTERVAL: Duration = Duration::from_millis(8);
+
+/// 一次按键结束后，前端还需要多久才算"仍在打字"。
+const TYPING_HOLD: Duration = Duration::from_millis(420);
+
+/// 最多保留多少条待取事件。前端一次只取走一帧，堆太多说明已经跟不上了。
+const MAX_QUEUE: usize = 32;
+
+#[derive(Debug, Clone, Copy, Default, Serialize)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Pulse {
+    pub id: u64,
+    pub code: String,
+    /// 相对采样线程启动时刻的毫秒数
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    /// 采样时刻，前端用它把 `pulses[].at` 换算到自己的时间轴
+    pub now: u64,
+    pub cursor: Point,
+    pub keys: Vec<String>,
+    pub buttons: Vec<String>,
+    pub pulses: Vec<Pulse>,
+    pub typing_active: bool,
+    pub paused: bool,
+    pub privacy: bool,
+    pub system_privacy: bool,
+    pub caps_lock: bool,
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        Self {
+            now: 0,
+            cursor: Point::default(),
+            keys: Vec::new(),
+            buttons: Vec::new(),
+            pulses: Vec::new(),
+            typing_active: false,
+            paused: false,
+            privacy: false,
+            system_privacy: false,
+            caps_lock: false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    cursor: Point,
+    keys: Vec<&'static str>,
+    buttons: Vec<&'static str>,
+    pulses: VecDeque<Pulse>,
+    typing_until: Option<Instant>,
+    caps_lock: bool,
+    next_id: u64,
+}
+
+impl Inner {
+    fn push_pulse(&mut self, code: &'static str, at: u64) {
+        self.next_id += 1;
+        self.pulses.push_back(Pulse {
+            id: self.next_id,
+            code: code.to_string(),
+            at,
+        });
+        while self.pulses.len() > MAX_QUEUE {
+            self.pulses.pop_front();
+        }
+    }
+}
+
+pub struct InputMonitor {
+    inner: Arc<Mutex<Inner>>,
+    stop: Arc<AtomicBool>,
+    started: Instant,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl InputMonitor {
+    pub fn start() -> Self {
+        let inner = Arc::new(Mutex::new(Inner::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+
+        let worker_inner = Arc::clone(&inner);
+        let worker_stop = Arc::clone(&stop);
+
+        let handle = thread::Builder::new()
+            .name("input-sampler".into())
+            .spawn(move || {
+                let mut previous = platform::Poll::default();
+
+                while !worker_stop.load(Ordering::Relaxed) {
+                    let sample = platform::poll();
+                    let now_ms = started.elapsed().as_millis() as u64;
+
+                    if let Ok(mut guard) = worker_inner.lock() {
+                        guard.cursor = sample.cursor;
+
+                        // 只在状态翻转时产生一次"按下"事件，
+                        // 所以按住不放不会持续刷屏。
+                        for (index, code) in TRACKED_KEYS.iter().enumerate() {
+                            let down = sample.key_bits & (1u128 << index) != 0;
+                            let was = previous.key_bits & (1u128 << index) != 0;
+                            if down && !was {
+                                guard.push_pulse(code, now_ms);
+                                guard.typing_until = Some(Instant::now() + TYPING_HOLD);
+                            }
+                        }
+
+                        for (index, code) in TRACKED_BUTTONS.iter().enumerate() {
+                            let down = sample.button_bits & (1u8 << index) != 0;
+                            let was = previous.button_bits & (1u8 << index) != 0;
+                            if down && !was {
+                                guard.push_pulse(code, now_ms);
+                            }
+                        }
+
+                        guard.keys = TRACKED_KEYS
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| sample.key_bits & (1u128 << i) != 0)
+                            .map(|(_, code)| *code)
+                            .collect();
+
+                        guard.buttons = TRACKED_BUTTONS
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| sample.button_bits & (1u8 << i) != 0)
+                            .map(|(_, code)| *code)
+                            .collect();
+
+                        guard.caps_lock = sample.caps_lock;
+                    }
+
+                    previous = sample;
+                    thread::sleep(SAMPLE_INTERVAL);
+                }
+            })
+            .ok();
+
+        Self {
+            inner,
+            stop,
+            started,
+            handle,
+        }
+    }
+
+    /// 取走当前快照。取走后事件队列清空，避免同一批事件被重复计一次。
+    pub fn drain(&self) -> Snapshot {
+        let now = self.started.elapsed().as_millis() as u64;
+        let Ok(mut guard) = self.inner.lock() else {
+            return Snapshot::default();
+        };
+
+        let pulses: Vec<Pulse> = guard.pulses.drain(..).collect();
+        let typing_active = guard
+            .typing_until
+            .map(|until| Instant::now() < until)
+            .unwrap_or(false);
+
+        Snapshot {
+            now,
+            cursor: guard.cursor,
+            keys: guard.keys.iter().map(|s| s.to_string()).collect(),
+            buttons: guard.buttons.iter().map(|s| s.to_string()).collect(),
+            pulses,
+            typing_active,
+            paused: false,
+            // 密码框识别需要辅助功能权限，这里留成显式钩子而不是猜
+            privacy: false,
+            system_privacy: false,
+            caps_lock: guard.caps_lock,
+        }
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Drop for InputMonitor {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// 前端用到的键位集合。只追踪这些，采样一次的成本固定且很小。
+static TRACKED_KEYS: [&str; 64] = [
+    "KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK",
+    "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV",
+    "KeyW", "KeyX", "KeyY", "KeyZ", "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5",
+    "Digit6", "Digit7", "Digit8", "Digit9", "Space", "Enter", "Tab", "Backspace", "Escape",
+    "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma",
+    "Period", "Slash", "Backquote", "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
+    "AltLeft", "AltRight", "MetaLeft", "MetaRight", "CapsLock", "ArrowLeft", "ArrowRight",
+    "ArrowUp",
+];
+
+static TRACKED_BUTTONS: [&str; 3] = ["MouseLeft", "MouseRight", "MouseMiddle"];
+
+#[derive(Default, Clone, Copy)]
+struct Sample {
+    cursor: Point,
+    key_bits: u128,
+    button_bits: u8,
+    caps_lock: bool,
+}
+
+// ------------------------------------------------------------------ macOS
+
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::{Point, Sample};
+    use std::ffi::c_void;
+
+    type CGEventRef = *mut c_void;
+    type CGEventSourceRef = *mut c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGEventCreate(source: CGEventSourceRef) -> CGEventRef;
+        fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
+        fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
+        fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+        fn CGEventSourceFlagsState(state: i32) -> u64;
+        fn CFRelease(cf: *const c_void);
+    }
+
+    /// kCGEventSourceStateCombinedSessionState
+    const COMBINED_SESSION: i32 = 0;
+    /// kCGEventFlagMaskAlphaShift
+    const ALPHA_SHIFT: u64 = 0x0001_0000;
+
+    pub type Poll = Sample;
+
+    /// 采样一次。没有输入监控权限时这些调用只会返回"未按下"，不会崩。
+    pub fn poll() -> Sample {
+        let mut sample = Sample::default();
+
+        // 光标用全局坐标返回，由命令层换算到窗口内
+        unsafe {
+            let event = CGEventCreate(std::ptr::null_mut());
+            if !event.is_null() {
+                let location = CGEventGetLocation(event);
+                sample.cursor = Point {
+                    x: location.x,
+                    y: location.y,
+                };
+                CFRelease(event as *const c_void);
+            }
+        }
+
+        for (index, keycode) in KEYCODES.iter().enumerate() {
+            let down = unsafe { CGEventSourceKeyState(COMBINED_SESSION, *keycode) };
+            if down {
+                sample.key_bits |= 1u128 << index;
+            }
+        }
+
+        for (index, button) in [0u32, 1, 2].iter().enumerate() {
+            let down = unsafe { CGEventSourceButtonState(COMBINED_SESSION, *button) };
+            if down {
+                sample.button_bits |= 1u8 << index;
+            }
+        }
+
+        sample.caps_lock =
+            unsafe { CGEventSourceFlagsState(COMBINED_SESSION) } & ALPHA_SHIFT != 0;
+
+        sample
+    }
+
+    /// 和 `TRACKED_KEYS` 顺序严格一致的 macOS 虚拟键码。
+    static KEYCODES: [u16; 64] = [
+        0,   // A
+        11,  // B
+        8,   // C
+        2,   // D
+        14,  // E
+        3,   // F
+        5,   // G
+        4,   // H
+        34,  // I
+        38,  // J
+        40,  // K
+        37,  // L
+        46,  // M
+        45,  // N
+        31,  // O
+        35,  // P
+        12,  // Q
+        15,  // R
+        1,   // S
+        17,  // T
+        32,  // U
+        9,   // V
+        13,  // W
+        7,   // X
+        16,  // Y
+        6,   // Z
+        29,  // 0
+        18,  // 1
+        19,  // 2
+        20,  // 3
+        21,  // 4
+        23,  // 5
+        22,  // 6
+        26,  // 7
+        28,  // 8
+        25,  // 9
+        49,  // Space
+        36,  // Return
+        48,  // Tab
+        51,  // Delete
+        53,  // Escape
+        27,  // -
+        24,  // =
+        33,  // [
+        30,  // ]
+        42,  // backslash
+        41,  // ;
+        39,  // '
+        43,  // ,
+        47,  // .
+        44,  // /
+        50,  // `
+        56,  // left shift
+        60,  // right shift
+        59,  // left control
+        62,  // right control
+        58,  // left option
+        61,  // right option
+        55,  // left command
+        54,  // right command
+        57,  // caps lock
+        123, // left arrow
+        124, // right arrow
+        126, // up arrow
+    ];
+}
+
+// ------------------------------------------------------------------ 其他平台
+
+#[cfg(not(target_os = "macos"))]
+mod platform {
+    use super::Sample;
+
+    pub type Poll = Sample;
+
+    /// 占位实现：接 Windows 时换成 GetAsyncKeyState 即可，
+    /// 上层的采样线程和快照结构都不需要改。
+    pub fn poll() -> Sample {
+        Sample::default()
+    }
+}
