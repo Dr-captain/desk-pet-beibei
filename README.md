@@ -120,3 +120,7 @@ cargo tauri build --target x86_64-pc-windows-msvc -- --locked
 ### 新增角色
 
 在 `src/settings/types.ts` 注册角色，在 `src/render/` 添加外观，并在 `src/ui/settings-panel.ts` 注册头像。猫共用姿态逻辑和绘制框架，小企鹅使用单独的绘制模块。
+
+## 许可证
+
+Desk Pet 使用 [MIT 许可证](LICENSE)。
