@@ -5,15 +5,17 @@
 // 2. 采样全局键鼠，供前端每帧拉取；
 // 3. 读写设置。
 
-mod drag;
 mod desktop_menu;
+mod drag;
 mod input;
 mod interaction_log;
 mod settings;
 
 use std::sync::Mutex;
+use std::time::Instant;
 
 use input::{InputMonitor, Snapshot};
+use serde_json::json;
 use settings::Settings;
 use tauri::{Manager, State, WebviewWindow};
 
@@ -39,25 +41,99 @@ fn pet_poll(state: State<'_, AppState>, window: WebviewWindow) -> Snapshot {
     snapshot
 }
 
-#[tauri::command]
-fn pet_update_settings(
-    state: State<'_, AppState>,
-    window: WebviewWindow,
-    payload: Settings,
+fn apply_desktop_settings(
+    window: &WebviewWindow,
+    previous: &Settings,
+    next: &Settings,
+    source: &str,
 ) -> Result<(), String> {
-    payload.save();
-
-    if let Ok(mut guard) = state.settings.lock() {
-        *guard = payload.clone();
+    let click_through_changed = next.click_through != previous.click_through;
+    if click_through_changed && !next.click_through {
+        window
+            .set_ignore_cursor_events(false)
+            .map_err(|error| error.to_string())?;
     }
 
-    // 点击穿透要落到窗口层，前端只能提需求
-    if payload.click_through {
+    #[cfg(target_os = "macos")]
+    if next.show_menu_bar_icon != previous.show_menu_bar_icon
+        || (click_through_changed && next.click_through)
+    {
+        desktop_menu::set_menu_bar_icon(window.app_handle(), next.show_menu_bar_icon, source)
+            .map_err(|error| error.to_string())?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = source;
+
+    if click_through_changed && next.click_through {
+        window
+            .set_ignore_cursor_events(true)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+fn update_settings(app: &tauri::AppHandle, mut next: Settings) -> Result<Settings, String> {
+    next.normalize_desktop_controls();
+    let state = app.state::<AppState>();
+    let previous = state
+        .settings
+        .lock()
+        .map_err(|error| error.to_string())?
+        .clone();
+    if next == previous {
+        return Ok(previous);
+    }
+
+    let window = app
+        .get_webview_window("pet")
+        .ok_or("Pet window is unavailable")?;
+    let started = Instant::now();
+    let desktop_change = next.show_menu_bar_icon != previous.show_menu_bar_icon
+        || next.click_through != previous.click_through;
+    let result =
+        apply_desktop_settings(&window, &previous, &next, "settings").and_then(|_| next.save());
+    let rollback = match &result {
+        Err(_) if desktop_change => {
+            apply_desktop_settings(&window, &next, &previous, "rollback").err()
+        }
+        _ => None,
+    };
+    if desktop_change || result.is_err() {
+        interaction_log::log(
+            app,
+            "desktop-settings-finished",
+            json!({
+                "source": "settings",
+                "showMenuBarIcon": next.show_menu_bar_icon,
+                "clickThrough": next.click_through,
+                "result": if result.is_ok() { "saved" } else { "failed" },
+                "error": result.as_ref().err(),
+                "rollbackError": rollback,
+                "elapsedMs": started.elapsed().as_millis(),
+            }),
+        );
+    }
+    result?;
+    if next.click_through && !previous.click_through {
         drag::cancel(&window, &state, "click-through");
     }
-    let _ = window.set_ignore_cursor_events(payload.click_through);
+    *state.settings.lock().map_err(|error| error.to_string())? = next.clone();
+    Ok(next)
+}
 
-    Ok(())
+#[tauri::command]
+async fn pet_update_settings(app: tauri::AppHandle, payload: Settings) -> Result<Settings, String> {
+    // 在 AppKit 线程依次更新窗口、菜单栏和磁盘。
+    let (send, mut receive) = tauri::async_runtime::channel(1);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = send.try_send(update_settings(&handle, payload));
+    })
+    .map_err(|error| error.to_string())?;
+    receive
+        .recv()
+        .await
+        .ok_or_else(|| "Settings update was interrupted".to_owned())?
 }
 
 #[tauri::command]
@@ -103,14 +179,29 @@ fn main() {
                 visual_log: Mutex::new(()),
                 drag: Mutex::new(None),
             });
+            desktop_menu::setup(app.handle());
+
+            #[cfg(target_os = "macos")]
+            if desktop_menu::set_menu_bar_icon(app.handle(), loaded.show_menu_bar_icon, "startup")
+                .is_err() && loaded.click_through
+            {
+                app.state::<AppState>()
+                    .settings.lock().map_err(|error| error.to_string())?
+                    .click_through = false;
+                interaction_log::log(app.handle(), "desktop-settings-fallback", json!({
+                    "source": "startup", "reason": "menu-bar-icon-unavailable", "clickThrough": false,
+                }));
+            }
 
             // 桌宠窗口始终保持透明置顶且不可聚焦，
             // 这样点它不会把当前正在用的应用切走。
             if let Some(window) = app.get_webview_window("pet") {
                 let _ = window.set_always_on_top(true);
-                let _ = window.set_ignore_cursor_events(loaded.click_through);
+                let click_through = app.state::<AppState>()
+                    .settings.lock().map_err(|error| error.to_string())?
+                    .click_through;
+                let _ = window.set_ignore_cursor_events(click_through);
             }
-            desktop_menu::setup(app.handle());
 
             Ok(())
         })

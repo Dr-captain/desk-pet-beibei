@@ -8,6 +8,8 @@ use tauri::{AppHandle, LogicalPosition, Manager, WebviewWindow, WindowEvent, Wry
 use crate::interaction_log::log;
 
 static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
+#[cfg(target_os = "macos")]
+const MENU_BAR_ICON_ID: &str = "desk-pet-menu-bar";
 
 struct DesktopMenu {
     pet: Menu<Wry>,
@@ -68,13 +70,43 @@ pub fn setup(app: &AppHandle) {
 
     #[cfg(target_os = "macos")]
     {
-        log_menu_init(app, "menu-bar", build_status_item(app));
         log_menu_init(
             app,
             "background-right-click",
             background_click::install(app),
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+pub fn set_menu_bar_icon(app: &AppHandle, visible: bool, source: &str) -> tauri::Result<()> {
+    let request_id = NEXT_REQUEST_ID.fetch_add(1, Ordering::Relaxed);
+    let started = Instant::now();
+    log(
+        app,
+        "menu-bar-icon-request",
+        json!({
+            "source": source, "requestId": request_id, "visible": visible,
+        }),
+    );
+    let result = match app.tray_by_id(MENU_BAR_ICON_ID) {
+        Some(icon) => icon
+            .set_visible(visible)
+            .map(|_| if visible { "shown" } else { "hidden" }),
+        None if visible => build_status_item(app).map(|_| "created"),
+        None => Ok("already-hidden"),
+    };
+    log(
+        app,
+        "menu-bar-icon-finished",
+        json!({
+            "source": source, "requestId": request_id, "visible": visible,
+            "result": result.as_ref().copied().unwrap_or("failed"),
+            "error": result.as_ref().err().map(ToString::to_string),
+            "elapsedMs": started.elapsed().as_millis(),
+        }),
+    );
+    result.map(|_| ())
 }
 
 fn log_menu_init(app: &AppHandle, source: &str, result: tauri::Result<()>) {
@@ -98,7 +130,7 @@ fn build_status_item(app: &AppHandle) -> tauri::Result<()> {
     // AppKit 用透明度绘制模板图标，颜色随菜单栏明暗变化。
     let rgba: &[u8; 36 * 36 * 4] = include_bytes!("../icons/menu-bar.rgba");
     let icon = Image::new(rgba, 36, 36);
-    TrayIconBuilder::with_id("desk-pet-menu-bar")
+    TrayIconBuilder::with_id(MENU_BAR_ICON_ID)
         .autosave_name("dev.deskpet.app.menu-bar")
         .icon_templated(icon)
         .tooltip("Desk Pet")

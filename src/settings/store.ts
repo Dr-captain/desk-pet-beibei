@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS, normalizeSettings, type Settings } from "./types";
+import { tauriInternals } from "../input/bridge";
 
 const STORAGE_KEY = "desk-pet/settings/v1";
 const CHANNEL_NAME = "desk-pet/settings";
@@ -6,7 +7,15 @@ const CHANNEL_NAME = "desk-pet/settings";
 const channel =
   typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(CHANNEL_NAME);
 
-export function loadSettings(): Settings {
+export async function loadSettings(): Promise<Settings> {
+  const ipc = tauriInternals();
+  if (ipc) {
+    try {
+      return normalizeSettings(await ipc.invoke("pet_settings"));
+    } catch (error) {
+      console.warn("[desk-pet.interaction] settings-load-fallback", error);
+    }
+  }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
@@ -16,13 +25,16 @@ export function loadSettings(): Settings {
   }
 }
 
-export function saveSettings(settings: Settings): void {
+export async function saveSettings(settings: Settings): Promise<Settings> {
+  const ipc = tauriInternals();
+  if (ipc) settings = normalizeSettings(await ipc.invoke("pet_update_settings", { payload: settings }));
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   } catch {
     /* 隐私模式下写不进去就算了，本次会话仍然生效 */
   }
   channel?.postMessage({ type: "settings", value: settings });
+  return settings;
 }
 
 /**

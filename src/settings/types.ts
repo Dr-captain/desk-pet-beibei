@@ -27,6 +27,8 @@ export interface Settings {
   reducedMotion: boolean;
   /** 暂停时是否让画面停住 */
   handoverAnimation: boolean;
+  /** macOS 菜单栏里的桌宠图标 */
+  showMenuBarIcon: boolean;
   /** 窗口点击穿透 */
   clickThrough: boolean;
   /** 音效音量 0..1 */
@@ -43,6 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
   paused: false,
   reducedMotion: false,
   handoverAnimation: true,
+  showMenuBarIcon: true,
   clickThrough: false,
   volume: 0.6,
 };
@@ -80,6 +83,7 @@ export function normalizeSettings(raw: unknown): Settings {
     "paused",
     "reducedMotion",
     "handoverAnimation",
+    "showMenuBarIcon",
     "clickThrough",
   ] as const;
 
@@ -87,5 +91,6 @@ export function normalizeSettings(raw: unknown): Settings {
     const value = src[key];
     if (typeof value === "boolean") base[key] = value;
   }
+  if (!base.showMenuBarIcon) base.clickThrough = false;
   return base;
 }

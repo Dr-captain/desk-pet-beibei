@@ -24,7 +24,7 @@ if (!stage || !canvas) throw new Error("舞台初始化失败");
 stage.style.width = `${STAGE.width}px`;
 stage.style.height = `${STAGE.height}px`;
 
-let settings: Settings = loadSettings();
+let settings: Settings = await loadSettings();
 const systemMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 function settingsForMotion(): Settings {

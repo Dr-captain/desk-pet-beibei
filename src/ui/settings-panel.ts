@@ -4,6 +4,7 @@ import { BREED_LABELS, LAYOUT_LABELS } from "../settings/types";
 export interface SettingsPanel {
   /** 外部改动（比如另一个窗口改了）时刷新控件，不触发回调。 */
   update(settings: Settings): void;
+  setSaveError(failed: boolean): void;
 }
 
 type Applier = (settings: Settings) => void;
@@ -27,6 +28,7 @@ export function mountSettingsPanel(
   root: HTMLElement,
   initial: Settings,
   onChange: (settings: Settings) => void,
+  showMenuBarControl = false,
 ): SettingsPanel {
   let current = initial;
   const appliers: Applier[] = [];
@@ -43,8 +45,15 @@ export function mountSettingsPanel(
   const title = el("h1");
   title.textContent = "Desk Pet";
   const subtitle = el("p");
-  subtitle.textContent = "右键桌宠可以随时回到这里";
-  header.append(title, subtitle);
+  const saveStatus = el("p");
+  saveStatus.className = "settings-save-status";
+  saveStatus.setAttribute("role", "status");
+  appliers.push((settings) => {
+    subtitle.textContent = showMenuBarControl && settings.clickThrough
+      ? "从菜单栏的桌宠图标打开设置"
+      : "右键桌宠可以打开设置";
+  });
+  header.append(title, subtitle, saveStatus);
 
   // ------------------------------------------------------------ 外观
 
@@ -107,14 +116,16 @@ export function mountSettingsPanel(
 
   const makeToggle = (
     labelText: string,
-    hintText: string,
+    hintText: string | ((settings: Settings) => string),
     read: (settings: Settings) => boolean,
     patch: (value: boolean) => Partial<Settings>,
+    disabled?: (settings: Settings) => boolean,
   ): HTMLElement => {
     const row = el("label", "toggle");
     const input = el("input");
     input.type = "checkbox";
     input.addEventListener("change", () => {
+      if (input.disabled) return;
       commit(patch(input.checked));
     });
 
@@ -123,12 +134,13 @@ export function mountSettingsPanel(
     const name = el("span", "toggle-name");
     name.textContent = labelText;
     const hint = el("span", "toggle-hint");
-    hint.textContent = hintText;
     text.append(name, hint);
 
     row.append(input, track, text);
     appliers.push((settings) => {
       input.checked = read(settings);
+      input.disabled = disabled?.(settings) ?? false;
+      hint.textContent = typeof hintText === "string" ? hintText : hintText(settings);
     });
     return row;
   };
@@ -164,15 +176,37 @@ export function mountSettingsPanel(
       (s) => s.reducedMotion,
       (v) => ({ reducedMotion: v }),
     ),
-    makeToggle(
-      "点击穿透",
-      "窗口不接收鼠标事件（需要外壳支持）",
-      (s) => s.clickThrough,
-      (v) => ({ clickThrough: v }),
-    ),
   );
 
-  root.append(header, appearance, motion);
+  const clickThrough = makeToggle(
+    "点击穿透",
+    (s) => showMenuBarControl && !s.showMenuBarIcon
+      ? "开启菜单栏图标后可用"
+      : "让鼠标事件通过桌宠窗口",
+    (s) => s.clickThrough,
+    (v) => ({ clickThrough: v }),
+    (s) => showMenuBarControl && !s.showMenuBarIcon,
+  );
+  root.append(header, appearance);
+  if (showMenuBarControl) {
+    const desktop = el("section", "panel-section");
+    desktop.append(
+      heading("桌面"),
+      makeToggle(
+        "显示菜单栏图标",
+        (s) => s.clickThrough
+          ? "关闭图标也会关闭点击穿透"
+          : "隐藏图标后，可右键桌宠打开设置",
+        (s) => s.showMenuBarIcon,
+        (v) => v ? { showMenuBarIcon: true } : { showMenuBarIcon: false, clickThrough: false },
+      ),
+      clickThrough,
+    );
+    root.append(desktop);
+  } else {
+    motion.append(clickThrough);
+  }
+  root.append(motion);
 
   const applyAll = (settings: Settings): void => {
     for (const apply of appliers) apply(settings);
@@ -188,6 +222,9 @@ export function mountSettingsPanel(
     update(settings: Settings): void {
       current = settings;
       applyAll(current);
+    },
+    setSaveError(failed: boolean): void {
+      saveStatus.textContent = failed ? "设置未能保存，请再试一次。" : "";
     },
   };
 }

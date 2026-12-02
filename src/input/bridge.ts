@@ -108,7 +108,6 @@ class TauriTransport implements Transport {
 
   pushSettings(settings: Settings): void {
     this.scale = settings.scale * BASE_SCALE;
-    void this.ipc.invoke("pet_update_settings", { payload: settings }).catch(() => undefined);
   }
 
   openSettings(): void {

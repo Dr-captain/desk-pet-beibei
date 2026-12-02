@@ -97,6 +97,11 @@ body.settings-window {
   color: #7a8a80;
 }
 
+.panel-header .settings-save-status:not(:empty) {
+  margin-top: 6px;
+  color: #964c3f;
+}
+
 .panel-section {
   padding: 14px 16px 8px;
   border: 1px solid #e3e9e1;
@@ -209,6 +214,14 @@ body.settings-window {
 
 .toggle input:checked + .toggle-track::after {
   transform: translateX(14px);
+}
+
+.toggle:has(input:disabled) {
+  cursor: default;
+}
+
+.toggle input:disabled + .toggle-track {
+  opacity: 0.56;
 }
 
 .toggle input:focus-visible + .toggle-track {
