@@ -51,9 +51,19 @@ pub struct Snapshot {
     pub privacy: bool,
     pub system_privacy: bool,
     pub caps_lock: bool,
+    #[cfg(target_os = "macos")]
+    #[serde(skip)]
+    pub keyboard_permission_transition: Option<KeyboardPermissionTransition>,
     #[cfg(target_os = "windows")]
     #[serde(skip)]
     pub windows_cursor_transition: Option<CursorTransition>,
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy)]
+pub struct KeyboardPermissionTransition {
+    pub was_granted: Option<bool>,
+    pub granted: bool,
 }
 
 #[cfg(target_os = "windows")]
@@ -76,6 +86,8 @@ impl Default for Snapshot {
             privacy: false,
             system_privacy: false,
             caps_lock: false,
+            #[cfg(target_os = "macos")]
+            keyboard_permission_transition: None,
             #[cfg(target_os = "windows")]
             windows_cursor_transition: None,
         }
@@ -91,11 +103,32 @@ struct Inner {
     typing_until: Option<Instant>,
     caps_lock: bool,
     next_id: u64,
+    #[cfg(target_os = "macos")]
+    keyboard_permission_transition: Option<KeyboardPermissionTransition>,
     #[cfg(target_os = "windows")]
     cursor_transition: Option<CursorTransition>,
 }
 
 impl Inner {
+    #[cfg(target_os = "macos")]
+    fn update_keyboard_permission(&mut self, was_granted: Option<bool>, granted: bool) -> bool {
+        if was_granted != Some(granted) {
+            self.keyboard_permission_transition
+                .get_or_insert(KeyboardPermissionTransition {
+                    was_granted,
+                    granted,
+                })
+                .granted = granted;
+            if !granted {
+                self.typing_until = None;
+                self.pulses
+                    .retain(|pulse| !TRACKED_KEYS.contains(&pulse.code.as_str()));
+            }
+        }
+        // 恢复后先建立按住状态的基线，避免把授权期间按住的按键误报成新输入。
+        granted && was_granted == Some(true)
+    }
+
     fn push_pulse(&mut self, code: &'static str, at: u64) {
         self.next_id += 1;
         self.pulses.push_back(Pulse {
@@ -179,6 +212,30 @@ mod wheel_tests {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod keyboard_permission_tests {
+    use super::*;
+
+    #[test]
+    fn lost_permission_clears_keys_and_recovery_rebuilds_baseline() {
+        let mut inner = Inner::default();
+        inner.push_pulse("KeyA", 0);
+        inner.push_pulse("MouseLeft", 0);
+        inner.typing_until = Some(Instant::now());
+
+        assert!(!inner.update_keyboard_permission(Some(true), false));
+        assert!(inner.typing_until.is_none());
+        assert_eq!(inner.pulses.len(), 1);
+        assert_eq!(inner.pulses[0].code, "MouseLeft");
+        assert!(!inner.keyboard_permission_transition.take().unwrap().granted);
+
+        assert!(!inner.update_keyboard_permission(Some(false), true));
+        assert!(inner.keyboard_permission_transition.take().unwrap().granted);
+        assert!(inner.update_keyboard_permission(Some(true), true));
+        assert!(inner.keyboard_permission_transition.is_none());
+    }
+}
+
 pub struct InputMonitor {
     inner: Arc<Mutex<Inner>>,
     stop: Arc<AtomicBool>,
@@ -200,6 +257,8 @@ impl InputMonitor {
             .spawn(move || {
                 let mut sampler = platform::Sampler::default();
                 let mut previous = Sample::default();
+                #[cfg(target_os = "macos")]
+                let mut keyboard_granted = None;
                 #[cfg(target_os = "windows")]
                 let mut cursor_available = None;
 
@@ -214,6 +273,18 @@ impl InputMonitor {
                             cursor_available == Some(true) && sample.cursor_available;
                         #[cfg(not(target_os = "windows"))]
                         let detect_edges = true;
+
+                        #[cfg(target_os = "macos")]
+                        let detect_key_edges = {
+                            let detect = guard.update_keyboard_permission(
+                                keyboard_granted,
+                                sample.keyboard_granted,
+                            );
+                            keyboard_granted = Some(sample.keyboard_granted);
+                            detect
+                        };
+                        #[cfg(not(target_os = "macos"))]
+                        let detect_key_edges = detect_edges;
 
                         #[cfg(target_os = "windows")]
                         if cursor_available != Some(sample.cursor_available) {
@@ -232,7 +303,7 @@ impl InputMonitor {
                         for (index, code) in TRACKED_KEYS.iter().enumerate() {
                             let down = sample.key_bits & (1u128 << index) != 0;
                             let was = previous.key_bits & (1u128 << index) != 0;
-                            if detect_edges && down && !was {
+                            if detect_key_edges && down && !was {
                                 guard.push_pulse(code, now_ms);
                                 guard.typing_until = Some(Instant::now() + TYPING_HOLD);
                             }
@@ -302,6 +373,8 @@ impl InputMonitor {
             privacy: false,
             system_privacy: false,
             caps_lock: guard.caps_lock,
+            #[cfg(target_os = "macos")]
+            keyboard_permission_transition: guard.keyboard_permission_transition.take(),
             #[cfg(target_os = "windows")]
             windows_cursor_transition: guard.cursor_transition.take(),
         }
@@ -356,6 +429,8 @@ struct Sample {
     key_bits: u128,
     button_bits: u8,
     caps_lock: bool,
+    #[cfg(target_os = "macos")]
+    keyboard_granted: bool,
     #[cfg(target_os = "windows")]
     cursor_available: bool,
 }
@@ -366,6 +441,9 @@ struct Sample {
 mod platform {
     use super::{Point, Sample};
     use std::ffi::c_void;
+    use std::time::{Duration, Instant};
+
+    const PERMISSION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
     type CGEventRef = *mut c_void;
     type CGEventSourceRef = *mut c_void;
@@ -393,17 +471,27 @@ mod platform {
     const ALPHA_SHIFT: u64 = 0x0001_0000;
 
     #[derive(Default)]
-    pub struct Sampler;
+    pub struct Sampler {
+        keyboard_granted: bool,
+        next_permission_check: Option<Instant>,
+    }
 
     impl Sampler {
         pub fn poll(&mut self) -> Sample {
-            poll()
+            let now = Instant::now();
+            if self.next_permission_check.map_or(true, |next| now >= next) {
+                self.next_permission_check = Some(now + PERMISSION_CHECK_INTERVAL);
+                self.keyboard_granted = crate::input_permission::is_granted();
+            }
+            poll(self.keyboard_granted)
         }
     }
 
-    /// 采样一次。没有输入监控权限时这些调用只会返回"未按下"，不会崩。
-    fn poll() -> Sample {
-        let mut sample = Sample::default();
+    fn poll(keyboard_granted: bool) -> Sample {
+        let mut sample = Sample {
+            keyboard_granted,
+            ..Sample::default()
+        };
 
         // 光标用全局坐标返回，由命令层换算到窗口内
         unsafe {
@@ -418,11 +506,15 @@ mod platform {
             }
         }
 
-        for (index, keycode) in KEYCODES.iter().enumerate() {
-            let down = unsafe { CGEventSourceKeyState(COMBINED_SESSION, *keycode) };
-            if down {
-                sample.key_bits |= 1u128 << index;
+        if keyboard_granted {
+            for (index, keycode) in KEYCODES.iter().enumerate() {
+                let down = unsafe { CGEventSourceKeyState(COMBINED_SESSION, *keycode) };
+                if down {
+                    sample.key_bits |= 1u128 << index;
+                }
             }
+            sample.caps_lock =
+                unsafe { CGEventSourceFlagsState(COMBINED_SESSION) } & ALPHA_SHIFT != 0;
         }
 
         for (index, button) in [0u32, 1, 2].iter().enumerate() {
@@ -431,8 +523,6 @@ mod platform {
                 sample.button_bits |= 1u8 << index;
             }
         }
-
-        sample.caps_lock = unsafe { CGEventSourceFlagsState(COMBINED_SESSION) } & ALPHA_SHIFT != 0;
 
         sample
     }

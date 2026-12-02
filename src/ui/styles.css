@@ -310,6 +310,44 @@ body.settings-window {
   color: var(--muted);
 }
 
+.permission-row {
+  flex-wrap: wrap;
+}
+
+.permission-row > .toggle-text {
+  flex: 1 1 165px;
+}
+
+.permission-error {
+  color: var(--error-ink);
+}
+
+.permission-error:empty {
+  display: none;
+}
+
+.permission-button {
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--control);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 580;
+  cursor: pointer;
+}
+
+.permission-button:not(:disabled):hover {
+  border-color: var(--selection-line);
+}
+
+.permission-button:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .toggle-track {
   position: relative;
   flex: none;
@@ -345,7 +383,7 @@ body.settings-window {
 
 .pet-option input:focus-visible + .pet-tile,
 .toggle input:focus-visible + .toggle-track,
-.settings-row :is(select, input[type="range"]):focus-visible {
+.settings-row :is(select, button, input[type="range"]):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

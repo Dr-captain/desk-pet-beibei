@@ -14,6 +14,7 @@ mod bundle_assets;
 mod desktop_menu;
 mod drag;
 mod input;
+mod input_permission;
 mod interaction_log;
 mod settings;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -38,6 +39,20 @@ struct AppState {
 #[tauri::command]
 fn pet_poll(state: State<'_, AppState>, window: WebviewWindow) -> Snapshot {
     let mut snapshot = state.monitor.drain();
+
+    #[cfg(target_os = "macos")]
+    if let Some(transition) = snapshot.keyboard_permission_transition {
+        interaction_log::log(
+            window.app_handle(),
+            "input-monitoring-sampler-status-changed",
+            json!({
+                "source": "input-sampler",
+                "previous": transition.was_granted.map(input_permission::status),
+                "result": input_permission::status(transition.granted),
+                "elapsedMs": snapshot.now,
+            }),
+        );
+    }
 
     #[cfg(target_os = "windows")]
     if let Some(transition) = snapshot.windows_cursor_transition {
@@ -273,6 +288,8 @@ fn main() {
             pet_settings,
             pet_update_settings,
             pet_open_settings,
+            input_permission::pet_input_permission,
+            input_permission::pet_open_input_monitoring_settings,
             desktop_menu::pet_open_context_menu,
             drag::pet_start_drag,
             drag::pet_move_drag,

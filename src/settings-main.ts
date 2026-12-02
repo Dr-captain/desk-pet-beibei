@@ -10,7 +10,8 @@ import type { Settings } from "./settings/types";
 const app = document.querySelector<HTMLElement>("#app");
 if (!app) throw new Error("缺少挂载点 #app");
 
-const desktop = tauriInternals() !== null;
+const ipc = tauriInternals();
+const desktop = ipc !== null;
 const source = desktop ? "desktop" : "browser";
 const startedAt = performance.now();
 logInteraction("settings-panel-opening", { source, version });
@@ -22,10 +23,32 @@ let statusIcon: StatusIcon | undefined;
 if (desktop && navigator.userAgent.includes("Macintosh")) statusIcon = "menu-bar";
 if (desktop && navigator.userAgent.includes("Windows")) statusIcon = "notification-area";
 
+let nextPermissionRequestId = 0;
+let checkingPermission = false;
+const openInputMonitoring = ipc && statusIcon === "menu-bar" ? async () => {
+  const requestId = ++nextPermissionRequestId;
+  const started = performance.now();
+  logInteraction("input-permission-open-started", { source: "settings-button", requestId });
+  try {
+    await ipc.invoke("pet_open_input_monitoring_settings");
+    logInteraction("input-permission-open-finished", {
+      source: "settings-button", requestId, result: "opened",
+      elapsedMs: Math.round(performance.now() - started),
+    });
+  } catch (error) {
+    logInteraction("input-permission-open-finished", {
+      source: "settings-button", requestId, result: "failed",
+      elapsedMs: Math.round(performance.now() - started),
+      error: error instanceof Error ? error.message : String(error),
+    }, "warn");
+    throw error;
+  }
+} : undefined;
+
 const panel = mountSettingsPanel(app, saved, (next) => {
   pending = next;
   if (!saving) void flushSettings();
-}, statusIcon, version);
+}, statusIcon, version, openInputMonitoring);
 logInteraction("settings-panel-ready", {
   source,
   version,
@@ -33,6 +56,38 @@ logInteraction("settings-panel-ready", {
   statusIcon: statusIcon ?? "unavailable",
   elapsedMs: Math.round(performance.now() - startedAt),
 });
+
+async function refreshInputMonitoring(source: "panel-open" | "window-focus"): Promise<void> {
+  if (!ipc || !openInputMonitoring) return;
+  if (checkingPermission) {
+    logInteraction("input-permission-check-skipped", { source, reason: "in-progress" });
+    return;
+  }
+  checkingPermission = true;
+  const requestId = ++nextPermissionRequestId;
+  const started = performance.now();
+  logInteraction("input-permission-check-started", { source, requestId });
+  try {
+    const status = await ipc.invoke<"granted" | "not-granted" | "unsupported">("pet_input_permission");
+    panel.setInputMonitoringStatus(status === "unsupported" ? "unavailable" : status);
+    logInteraction("input-permission-check-finished", {
+      source, requestId, result: status, elapsedMs: Math.round(performance.now() - started),
+    });
+  } catch (error) {
+    panel.setInputMonitoringStatus("unavailable");
+    logInteraction("input-permission-check-finished", {
+      source, requestId, result: "failed", elapsedMs: Math.round(performance.now() - started),
+      error: error instanceof Error ? error.message : String(error),
+    }, "warn");
+  } finally {
+    checkingPermission = false;
+  }
+}
+
+if (openInputMonitoring) {
+  void refreshInputMonitoring("panel-open");
+  window.addEventListener("focus", () => void refreshInputMonitoring("window-focus"));
+}
 
 const stopSync = onRemoteSettings((next) => {
   saved = next;

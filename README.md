@@ -36,11 +36,24 @@ Desk Pet 是一款支持 macOS 和 Windows 的桌宠。你敲键盘时，它会�
 1. 下载并运行 `-setup.exe`。如果电脑缺少 WebView2，安装程序会尝试联网安装。 [Tauri 的 WebView2 安装说明](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options)
 2. 启动 Desk Pet 后，右键桌宠或任务栏通知区域的桌宠图标，选择「设置…」。图标可能折叠在通知区域的上箭头菜单里。
 
+覆盖升级时，先从通知区域图标或桌宠的右键菜单选择「退出桌宠」，再运行新版安装程序。
+
+Windows 版的键鼠跟随在正常登录的桌面中无需单独授权。锁屏或切换到 UAC 安全桌面时，键鼠响应可能暂时中断。 [Windows 输入 API 说明](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getasynckeystate)
+
 在「设置 → 桌面」可关闭「显示通知区域图标」。隐藏图标时会同时关闭点击穿透，可右键桌宠重新打开设置。
 
 ### macOS 12 及以上（Apple 芯片、Intel）
 
-打开通用 `.dmg` 并安装 Desk Pet。首次运行时，在「隐私与安全性 → 输入监控」中授权。macOS 12 从「系统偏好设置 → 安全性与隐私 → 隐私」进入。
+> [!IMPORTANT]
+> 请开启「输入监控」，让桌宠在你使用其他应用时也能响应按键。
+
+1. 打开通用 `.dmg`，把 Desk Pet 拖到「应用程序」并从那里启动。
+2. 在 Desk Pet 的「设置 → 动效与隐私 → 输入监控」点「打开系统设置」。macOS 13 及以上的路径是「隐私与安全性 → 输入监控」，macOS 12 的路径是「系统偏好设置 → 安全性与隐私 → 隐私 → 输入监控」。 [Apple 输入监控说明](https://support.apple.com/guide/mac-help/mchl4cedafb6/mac)
+3. 打开 Desk Pet 的权限。如果列表中没有 Desk Pet，点击「+」添加 `/Applications/Desk Pet.app`。如果系统提示退出并重新打开 Desk Pet，按提示重启应用以应用授权。
+
+**覆盖升级。** 先从菜单栏图标或桌宠的右键菜单选择「退出桌宠」，再把新版拖到「应用程序」并选择替换。安装后从「应用程序」打开新版。
+
+**开关已打开但桌宠仍不响应。** 退出 Desk Pet，在系统的「输入监控」列表中移除旧的 Desk Pet 条目。点击「+」，选中 `/Applications/Desk Pet.app` 并打开它的权限，再启动 Desk Pet。
 
 右键桌宠或点击菜单栏图标可打开设置。隐藏菜单栏图标时会同时关闭点击穿透。
 

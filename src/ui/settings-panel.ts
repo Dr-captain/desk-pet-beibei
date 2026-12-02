@@ -15,10 +15,19 @@ export interface SettingsPanel {
   /** 外部改动（比如另一个窗口改了）时刷新控件，不触发回调。 */
   update(settings: Settings): void;
   setSaveError(failed: boolean): void;
+  setInputMonitoringStatus(status: InputMonitoringStatus): void;
 }
 
 type Applier = (settings: Settings) => void;
 export type StatusIcon = "menu-bar" | "notification-area";
+export type InputMonitoringStatus = "checking" | "granted" | "not-granted" | "unavailable";
+
+const INPUT_MONITORING_HINTS: Record<InputMonitoringStatus, string> = {
+  checking: "正在检查权限…",
+  granted: "已授权",
+  "not-granted": "未授权。若系统中已开启，请移除旧条目并重新添加当前应用。",
+  unavailable: "无法检查权限。请在系统设置中确认。",
+};
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -47,6 +56,7 @@ export function mountSettingsPanel(
   onChange: (settings: Settings) => void,
   statusIcon: StatusIcon | undefined,
   version: string,
+  openInputMonitoring?: () => Promise<void>,
 ): SettingsPanel {
   let current = initial;
   const appliers: Applier[] = [];
@@ -215,8 +225,12 @@ export function mountSettingsPanel(
     makeToggle("key-labels", "键帽印字", "在桌宠的键盘上显示键名", (s) => s.showKeyLabels, (v) => ({ showKeyLabels: v })),
     makeToggle("key-bubbles", "输入提示", "显示键名、鼠标按键和滚动方向", (s) => s.showKeyBubbles, (v) => ({ showKeyBubbles: v })),
   );
+  const monitoringStatus = el("span", "toggle-hint");
+  monitoringStatus.setAttribute("role", "status");
+  monitoringStatus.textContent = INPUT_MONITORING_HINTS.checking;
   const behavior = section(
     "settings-behavior", "动效与隐私",
+    ...(openInputMonitoring ? [inputMonitoringRow(monitoringStatus, openInputMonitoring)] : []),
     makeToggle("pause", "暂停跟随", "停止跟随键鼠，只保留呼吸", (s) => s.paused, (v) => ({ paused: v })),
     makeToggle("reduce-motion", "减少动效", "缩短动作过渡，关闭待机小动作", (s) => s.reducedMotion, (v) => ({ reducedMotion: v })),
     makeToggle("privacy", "隐私模式", "共享屏幕时只显示敲键动作", (s) => s.privacyMode, (v) => ({ privacyMode: v })),
@@ -243,5 +257,41 @@ export function mountSettingsPanel(
     setSaveError(failed: boolean): void {
       saveStatus.textContent = failed ? "设置未能保存，请再试一次。" : "";
     },
+    setInputMonitoringStatus(status: InputMonitoringStatus): void {
+      const hint = INPUT_MONITORING_HINTS[status];
+      if (monitoringStatus.textContent !== hint) monitoringStatus.textContent = hint;
+    },
   };
+}
+
+function inputMonitoringRow(status: HTMLElement, openSettings: () => Promise<void>): HTMLElement {
+  const row = el("div", "settings-row permission-row");
+  const text = el("div", "toggle-text");
+  const title = el("span", "toggle-name");
+  title.textContent = "输入监控";
+  const description = el("span", "toggle-hint");
+  description.id = "input-monitoring-description";
+  description.textContent = "让桌宠响应全局键鼠动作。";
+  const failure = el("span", "toggle-hint permission-error");
+  failure.setAttribute("role", "status");
+  text.append(title, description, status, failure);
+
+  const button = el("button", "permission-button");
+  button.type = "button";
+  button.textContent = "打开系统设置";
+  button.setAttribute("aria-describedby", description.id);
+  button.addEventListener("click", async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    failure.textContent = "";
+    try {
+      await openSettings();
+    } catch {
+      failure.textContent = "未能打开。请在系统设置中搜索「输入监控」。";
+    } finally {
+      button.disabled = false;
+    }
+  });
+  row.append(text, button);
+  return row;
 }
