@@ -3,6 +3,7 @@
 import { logInteraction } from "../render/diagnostics";
 import type { BreedId, KeyboardLayout, Settings } from "../settings/types";
 import { BREED_LABELS, LAYOUT_LABELS, SCALE_MAX, SCALE_MIN } from "../settings/types";
+import customPetPrompt from "./custom-pet-prompt.txt?raw";
 import charcoal from "./portraits/charcoal.webp";
 import cream from "./portraits/cream.webp";
 import ginger from "./portraits/ginger.webp";
@@ -243,7 +244,7 @@ export function mountSettingsPanel(
   root.innerHTML = "";
   root.append(
     header,
-    section("settings-character", "角色", gallery, scaleRow),
+    section("settings-character", "角色", gallery, scaleRow, customPetPromptRow()),
     section("settings-desktop", "桌面", ...desktopRows),
     keyboard,
     behavior,
@@ -264,6 +265,92 @@ export function mountSettingsPanel(
   };
 }
 
+function customPetPromptRow(): HTMLDetailsElement {
+  const source = "character-settings";
+  const details = el("details", "settings-custom-pet");
+  const summary = el("summary", "settings-row custom-pet-summary");
+  summary.textContent = "自定义";
+  details.addEventListener("toggle", () => {
+    logInteraction("settings-custom-pet-toggled", {
+      source, result: details.open ? "opened" : "closed",
+    });
+  });
+
+  const content = el("div", "custom-pet-content");
+  const actions = el("div", "custom-pet-actions");
+  const copy = el("button", "settings-action");
+  copy.type = "button";
+  copy.textContent = "复制提示词";
+  const status = el("span", "toggle-hint");
+  status.setAttribute("role", "status");
+  const prompt = el("textarea", "custom-pet-prompt");
+  prompt.setAttribute("aria-label", "自定义角色提示词");
+  prompt.readOnly = true;
+  prompt.spellcheck = false;
+  prompt.value = customPetPrompt.trimEnd();
+  actions.append(copy, status);
+  content.append(actions, prompt);
+  details.append(summary, content);
+
+  let nextRequestId = 0;
+  let copying = false;
+  copy.addEventListener("click", async () => {
+    if (copying) {
+      logInteraction("settings-custom-pet-copy-skipped", { source, requestId: nextRequestId, reason: "in-progress" });
+      return;
+    }
+    copying = true;
+    copy.setAttribute("aria-disabled", "true");
+    status.textContent = "";
+    const requestId = ++nextRequestId;
+    const started = performance.now();
+    logInteraction("settings-custom-pet-copy-started", { source, requestId });
+    let method = "clipboard";
+    let result = "cancelled";
+
+    try {
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(prompt.value);
+          result = "copied";
+          status.textContent = "已复制";
+          return;
+        } catch {
+          logInteraction("settings-custom-pet-copy-fallback", { source, requestId, reason: "clipboard-rejected" });
+        }
+      } else {
+        logInteraction("settings-custom-pet-copy-fallback", { source, requestId, reason: "clipboard-unavailable" });
+      }
+
+      if (!details.open) return;
+      method = "selection";
+      prompt.focus({ preventScroll: true });
+      prompt.select();
+      try {
+        if (document.execCommand?.("copy")) {
+          result = "copied";
+          status.textContent = "已复制";
+          prompt.setSelectionRange(0, 0);
+          copy.focus({ preventScroll: true });
+          return;
+        }
+      } catch {
+        // 保留选区，交给用户的系统复制快捷键。
+      }
+      result = "manual-copy";
+      status.textContent = "已选中提示词，请使用复制快捷键。";
+    } finally {
+      copying = false;
+      copy.removeAttribute("aria-disabled");
+      logInteraction("settings-custom-pet-copy-finished", {
+        source, requestId, method, result, elapsedMs: Math.round(performance.now() - started),
+      });
+    }
+  });
+
+  return details;
+}
+
 function inputMonitoringRow(status: HTMLElement, openSettings: () => Promise<void>): HTMLElement {
   const row = el("div", "settings-row permission-row");
   const text = el("div", "toggle-text");
@@ -276,7 +363,7 @@ function inputMonitoringRow(status: HTMLElement, openSettings: () => Promise<voi
   failure.setAttribute("role", "status");
   text.append(title, description, status, failure);
 
-  const button = el("button", "permission-button");
+  const button = el("button", "settings-action");
   button.type = "button";
   button.textContent = "打开系统设置";
   button.setAttribute("aria-describedby", description.id);
