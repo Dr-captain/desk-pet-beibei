@@ -18,6 +18,7 @@ mod input_permission;
 mod interaction_log;
 #[cfg(target_os = "macos")]
 mod macos_cursor;
+mod pointer_passthrough;
 mod settings;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod wheel;
@@ -115,9 +116,7 @@ fn apply_desktop_settings(
 ) -> Result<(), String> {
     let click_through_changed = next.click_through != previous.click_through;
     if click_through_changed && !next.click_through {
-        window
-            .set_ignore_cursor_events(false)
-            .map_err(|error| error.to_string())?;
+        pointer_passthrough::set_full(window, false, source)?;
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -131,9 +130,7 @@ fn apply_desktop_settings(
     let _ = source;
 
     if click_through_changed && next.click_through {
-        window
-            .set_ignore_cursor_events(true)
-            .map_err(|error| error.to_string())?;
+        pointer_passthrough::set_full(window, true, source)?;
     }
     Ok(())
 }
@@ -253,6 +250,7 @@ fn main() {
     builder
         .setup(move |app| {
             let loaded = Settings::load();
+            app.manage(Mutex::new(pointer_passthrough::Routing::default()));
             let started = Instant::now();
             let monitor = InputMonitor::start(app.handle());
             let running = monitor.is_running();
@@ -309,7 +307,7 @@ fn main() {
                 let click_through = app.state::<AppState>()
                     .settings.lock().map_err(|error| error.to_string())?
                     .click_through;
-                let _ = window.set_ignore_cursor_events(click_through);
+                let _ = pointer_passthrough::set_full(&window, click_through, "startup");
             }
 
             Ok(())
@@ -319,6 +317,7 @@ fn main() {
             pet_settings,
             pet_update_settings,
             pet_open_settings,
+            pointer_passthrough::pet_update_hit_regions,
             input_permission::pet_input_permission,
             input_permission::pet_open_input_monitoring_settings,
             desktop_menu::pet_open_context_menu,
@@ -331,8 +330,9 @@ fn main() {
         .build(context)
         .expect("桌宠启动失败")
         .run(|_app, _event| {
-            #[cfg(any(target_os = "macos", target_os = "windows"))]
             if matches!(_event, tauri::RunEvent::Exit) {
+                _app.state::<AppState>().monitor.stop();
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
                 wheel::shutdown(_app);
             }
         });

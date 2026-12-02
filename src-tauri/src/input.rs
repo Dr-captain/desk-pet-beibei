@@ -485,6 +485,8 @@ impl InputMonitor {
         let worker_stop = Arc::clone(&stop);
         #[cfg(target_os = "macos")]
         let app = _app.clone();
+        #[cfg(target_os = "windows")]
+        let mut pointer_driver = crate::pointer_passthrough::windows::Driver::new(_app);
 
         let handle = thread::Builder::new()
             .name("input-sampler".into())
@@ -502,6 +504,12 @@ impl InputMonitor {
                         if let Ok(mut guard) = worker_inner.lock() {
                             guard.publish_sample(sample, now_ms);
                         }
+                        #[cfg(target_os = "windows")]
+                        pointer_driver.sample(
+                            sample.cursor,
+                            sample.cursor_available,
+                            sample.button_bits != 0,
+                        );
                         thread::sleep(SAMPLE_INTERVAL);
                     }
                 }
@@ -621,6 +629,7 @@ mod platform {
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
+    use tauri::Manager;
 
     const PERMISSION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
     const SAMPLE_TIMEOUT: Duration = Duration::from_millis(48);
@@ -661,6 +670,7 @@ mod platform {
         let mut scheduled_at = started;
         let mut next_permission_check = started;
         let mut keyboard_granted = false;
+        let window = app.get_webview_window("pet");
         while !stopped.load(Ordering::Relaxed) {
             let now = Instant::now();
             if now >= next_permission_check {
@@ -672,6 +682,7 @@ mod platform {
                 let sample_inner = Arc::clone(&inner);
                 let sample_pending = Arc::clone(&pending);
                 let sample_stopped = Arc::clone(&stopped);
+                let sample_window = window.clone();
                 // 采样与发布在同一个主线程回调中，取快照时不会覆盖更新的安全状态。
                 let scheduled = app.run_on_main_thread(move || {
                     if let Ok(mut state) = sample_inner.lock() {
@@ -682,6 +693,11 @@ mod platform {
                         sample_pending.store(false, Ordering::Release);
                     } else {
                         sample_pending.store(false, Ordering::Release);
+                    }
+                    if !sample_stopped.load(Ordering::Relaxed) {
+                        if let Some(window) = sample_window.as_ref() {
+                            crate::pointer_passthrough::macos::sample(window);
+                        }
                     }
                 });
                 if scheduled.is_err() {

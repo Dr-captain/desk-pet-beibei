@@ -5,7 +5,7 @@ import type { Pt } from "../scene/layout";
 import type { BreedId } from "../settings/types";
 import type { Pose } from "./types";
 
-interface HitEllipse extends Pt {
+export interface HitEllipse extends Pt {
   rx: number;
   ry: number;
   slope?: number;
@@ -38,7 +38,7 @@ const SHORT_TAILS: Record<Exclude<BreedId, "silver" | "penguin">, TailOval[]> = 
  * 光标落在角色轮廓附近就算摸到，
  * 用几个椭圆比逐路径命中测试便宜得多，也不会因为路径细分变化而失效。
  */
-function hitShapes(pose: Pose, breed: BreedId): HitEllipse[] {
+export function hitShapes(pose: Pose, breed: BreedId): HitEllipse[] {
   const penguin = breed === "penguin";
   const rig = penguin ? PENGUIN : CAT;
   const headX = rig.headX + pose.headLean.x + pose.turn * 1.35;

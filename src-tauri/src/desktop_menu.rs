@@ -22,6 +22,11 @@ struct DesktopMenu {
     pet_open: AtomicBool,
 }
 
+pub(crate) fn pet_menu_is_open(app: &AppHandle) -> bool {
+    app.try_state::<DesktopMenu>()
+        .is_some_and(|state| state.pet_open.load(Ordering::Relaxed))
+}
+
 fn menu(app: &AppHandle, source: &str) -> tauri::Result<Menu<Wry>> {
     let settings = MenuItem::with_id(
         app,

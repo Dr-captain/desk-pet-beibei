@@ -198,8 +198,8 @@ export function mountSettingsPanel(
   }
   desktopRows.push(makeToggle(
     "click-through",
-    "点击穿透",
-    (s) => statusIcon && !s.showMenuBarIcon ? `开启${statusIconLocation}图标后可用` : "让鼠标事件通过桌宠窗口",
+    "全窗点击穿透",
+    (s) => statusIcon && !s.showMenuBarIcon ? `开启${statusIconLocation}图标后可用` : "让点击也能穿过角色、键盘和鼠标图案",
     (s) => s.clickThrough,
     (v) => ({ clickThrough: v }),
     (s) => statusIcon !== undefined && !s.showMenuBarIcon,

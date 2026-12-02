@@ -1,3 +1,4 @@
+import { clamp, lerp } from "../core/mathx";
 import { KEY_FLASH_MS } from "../pet/types";
 import {
   BOARD_SURFACE_LIFT,
@@ -70,7 +71,19 @@ function outset(r: Rect, by: number): Rect {
 }
 
 const SHELL = outset(KEYBOARD, 3);
-export const KEYBOARD_TOP = projectBoard(SHELL.x, SHELL.y, BOARD_SURFACE_LIFT).y;
+const UPPER_CORNER = projectBoard(SHELL.x, SHELL.y, BOARD_SURFACE_LIFT);
+const LOWER_CORNER = projectBoard(SHELL.x, SHELL.y + SHELL.height, -1);
+export const KEYBOARD_TOP = UPPER_CORNER.y;
+
+/** Approximate the projected trapezoid rather than blocking its empty upper corners. */
+export function keyboardHitSpan(top: number, bottom: number): { left: number; right: number } | undefined {
+  const padding = 2;
+  if (top >= LOWER_CORNER.y + padding || bottom <= UPPER_CORNER.y - padding) return;
+  const depth = clamp((bottom - UPPER_CORNER.y + padding) / (LOWER_CORNER.y - UPPER_CORNER.y), 0, 1);
+  const left = lerp(UPPER_CORNER.x, LOWER_CORNER.x, depth) - padding;
+  const center = KEYBOARD.x + KEYBOARD.width / 2;
+  return { left, right: 2 * center - left };
+}
 
 /** 键盘投影后占据的屏幕范围，缓存层只需要这么大。 */
 function boardBounds(): Rect {

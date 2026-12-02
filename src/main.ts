@@ -1,6 +1,7 @@
 import "./ui/styles.css";
 import { createTransport, tauriInternals } from "./input/bridge";
 import { mountDesktopControls } from "./input/desktop-controls";
+import { mountDesktopHitRegions } from "./input/desktop-hit-regions";
 import { PoseEngine } from "./pet/pose";
 import { CHARACTER_ARTWORK_VERSION, logVisual } from "./render/diagnostics";
 import { FrameLoop } from "./render/frame-loop";
@@ -44,6 +45,7 @@ const renderer = new Renderer(canvas);
 const engine = new PoseEngine(renderSettings);
 const transport = createTransport(canvas, settings);
 const desktopControls = ipc && mountDesktopControls(canvas, ipc);
+const desktopHitRegions = ipc && mountDesktopHitRegions(canvas, ipc);
 desktopControls?.setEnabled(!settings.clickThrough);
 
 let previousFrameAt = performance.now();
@@ -57,6 +59,7 @@ function renderFrame(now: number): void {
   engine.receive(transport.poll(now), now);
   const pose = engine.update(dt, now);
   renderer.draw(pose, renderSettings, now);
+  desktopHitRegions?.sync(pose, renderSettings, now);
 
   if (renderFailedAt !== undefined) {
     logVisual("render-recovered", {
@@ -101,6 +104,7 @@ systemMotion.addEventListener("change", applyMotionSettings);
 
 window.addEventListener("resize", () => {
   renderer.resize();
+  desktopHitRegions?.invalidate();
   loop.wake();
 });
 
@@ -120,6 +124,7 @@ window.addEventListener("beforeunload", () => {
   loop.stop();
   systemMotion.removeEventListener("change", applyMotionSettings);
   desktopControls?.dispose();
+  desktopHitRegions?.dispose();
   transport.dispose();
   stopSync();
 });

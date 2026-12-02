@@ -43,7 +43,7 @@ pub fn sample(window: &WebviewWindow, tracker: &Mutex<CursorTracker>, elapsed_ms
     position
 }
 
-fn window_cursor(window: &WebviewWindow) -> Result<Point, &'static str> {
+pub(crate) fn window_cursor(window: &WebviewWindow) -> Result<Point, &'static str> {
     // Synchronous WebKit commands run on the main thread.
     let _main = MainThreadMarker::new().ok_or("main-thread-unavailable")?;
     let handle = window.ns_window().map_err(|_| "window-unavailable")?;
