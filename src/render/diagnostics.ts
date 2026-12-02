@@ -1,7 +1,7 @@
 import { tauriInternals } from "../input/bridge";
 
 const SESSION = Date.now().toString(36);
-export const CHARACTER_ARTWORK_VERSION = 7;
+export const CHARACTER_ARTWORK_VERSION = 8;
 let storageUnavailable = false;
 
 /** Only appearance metadata belongs here. Never include input events or key labels. */

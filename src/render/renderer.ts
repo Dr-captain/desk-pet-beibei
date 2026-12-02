@@ -2,6 +2,7 @@ import type { Pose } from "../pet/types";
 import type { Settings } from "../settings/types";
 import { BASE_SCALE, CAT, KEYBOARD, MOUSE_CENTER, PENGUIN, SIT, STAGE } from "../scene/layout";
 import { drawCat, drawForepaws } from "./cat";
+import { hasCoatTextures } from "./coat-texture";
 import { CHARACTER_ARTWORK_VERSION, logVisual } from "./diagnostics";
 import {
   drawBubbles,
@@ -12,7 +13,7 @@ import {
 } from "./fx";
 import { KEYBOARD_TOP, KeyboardLayer } from "./keyboard";
 import { PALETTES } from "./palette";
-import { drawPenguin, drawPenguinFlippers } from "./penguin";
+import { drawPenguin, drawPenguinFlippers, hasDownTexture } from "./penguin";
 
 /** DPR 封顶。3x 屏上再往上加只会让每帧多算一倍像素，看不出区别。 */
 const MAX_DPR = 2.5;
@@ -82,6 +83,8 @@ export class Renderer {
     ctx.lineCap = "round";
 
     const penguin = settings.breed === "penguin";
+    const textureCacheHit = appearanceChanged &&
+      (penguin ? hasDownTexture() : hasCoatTextures(settings.breed === "silver"));
     drawSoftShadow(ctx, CAT.centerX + pose.trunk.x * 0.7, penguin ? 332 : 347, 92, 16, 0.21);
     drawSoftShadow(ctx, KEYBOARD.x + KEYBOARD.width / 2, 415, 146, 12, 0.18);
 
@@ -110,6 +113,7 @@ export class Renderer {
         previousBreed: previous?.breed ?? "",
         character: pet.kind,
         artworkVersion: CHARACTER_ARTWORK_VERSION,
+        textureCacheHit,
         layout: settings.layout,
         showKeyLabels: settings.showKeyLabels,
         reducedMotion: settings.reducedMotion,

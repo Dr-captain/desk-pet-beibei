@@ -1,3 +1,4 @@
+import { clamp, lerp } from "../core/mathx";
 import { DOMI_HEAD_TILT, headFrame } from "../render/head-frame";
 import { CAT, PENGUIN } from "../scene/layout";
 import type { Pt } from "../scene/layout";
@@ -9,6 +10,27 @@ interface HitEllipse extends Pt {
   ry: number;
   slope?: number;
 }
+
+// 顺着弯曲方向把尾巴分成几个斜椭圆，在尾梢内侧保留空隙。
+// 坐标相对尾根，slope 表示从椭圆左端到右端的纵向倾斜。
+type TailOval = [x: number, y: number, rx: number, ry: number, slope: number];
+const SHORT_TAILS: Record<Exclude<BreedId, "silver" | "penguin">, TailOval[]> = {
+  charcoal: [
+    [88, -11, 39, 15, -0.13], [123, -24, 24, 14, -0.65],
+    [138, -48, 15, 26, -0.24], [120, -66, 22, 10, -0.4],
+    [106, -58, 7, 9, -0.6],
+  ],
+  cream: [
+    [84, -8, 32, 12, -0.09], [114, -17, 27, 11, -0.44],
+    [139, -35, 12, 16, -1.25], [149, -61, 8, 23, -0.16],
+    [138, -85, 13, 6, 0.97],
+  ],
+  ginger: [
+    [84, -9, 35, 13, -0.08], [115, -20, 27, 12, -0.52],
+    [139, -37, 14, 18, -0.76], [142, -54, 12, 18, -0.05],
+    [127, -67, 20, 8.5, 0.02],
+  ],
+};
 
 /**
  * 用于抚摸判定的近似轮廓。
@@ -22,31 +44,35 @@ function hitShapes(pose: Pose, breed: BreedId): HitEllipse[] {
   const headX = rig.headX + pose.headLean.x + pose.turn * 1.35;
   const headY = rig.headY + pose.headLean.y + pose.breath;
 
-  if (penguin) return [
-    { x: headX, y: headY + 5, rx: 58, ry: 55 },
-    { x: PENGUIN.centerX + pose.trunk.x, y: 264 + pose.trunk.y * 0.55, rx: 66, ry: 65 },
-  ];
-
-  if (breed === "silver") {
-    const { project } = headFrame(pose.headYaw, pose.headPitch, DOMI_HEAD_TILT);
-    const headOval = (cx: number, cy: number, rx: number, ry: number, depth = 0): HitEllipse => {
-      const left = project(cx - rx, cy, depth);
-      const right = project(cx + rx, cy, depth);
-      const top = project(cx, cy - ry, depth);
-      const bottom = project(cx, cy + ry, depth);
-      return {
-        x: headX + (left.x + right.x) * 0.5, y: headY + (left.y + right.y) * 0.5,
-        rx: (right.x - left.x) * 0.5, ry: (bottom.y - top.y) * 0.5,
-        slope: (right.y - left.y) / (right.x - left.x),
-      };
+  const { project } = headFrame(pose.headYaw, pose.headPitch, breed === "silver" ? DOMI_HEAD_TILT : 0);
+  const headOval = (cx: number, cy: number, rx: number, ry: number, depth = 0): HitEllipse => {
+    const left = project(cx - rx, cy, depth);
+    const right = project(cx + rx, cy, depth);
+    const top = project(cx, cy - ry, depth);
+    const bottom = project(cx, cy + ry, depth);
+    return {
+      x: headX + (left.x + right.x) * 0.5, y: headY + (left.y + right.y) * 0.5,
+      rx: (right.x - left.x) * 0.5, ry: (bottom.y - top.y) * 0.5,
+      slope: (right.y - left.y) / (right.x - left.x),
     };
-    const bodyX = CAT.centerX + pose.trunk.x;
-    const shoulder = CAT.shoulderY + pose.trunk.y * 0.82 + pose.breath;
-    const seat = CAT.hipY + 21 + pose.trunk.y * 0.28;
-    const tailX = CAT.centerX + 4 + pose.trunk.x * 0.36;
-    const tailY = seat - 3;
-    const tip = pose.tailTip * 0.68;
-    const sway = pose.tail * 0.46;
+  };
+  const bodyX = rig.centerX + pose.trunk.x;
+  if (penguin) {
+    const shoulder = PENGUIN.shoulderY + pose.trunk.y * 0.8 + pose.breath;
+    const feet = PENGUIN.feetY + pose.trunk.y * 0.18;
+    return [
+      headOval(0, -4, 64, 56), headOval(-17, -63, 17, 12),
+      { x: bodyX, y: (shoulder + feet) / 2 - 9, rx: 70, ry: (feet - shoulder) / 2 + 11 },
+    ];
+  }
+
+  const shoulder = CAT.shoulderY + pose.trunk.y * 0.82 + pose.breath;
+  const seat = CAT.hipY + 21 + pose.trunk.y * 0.28;
+  const tailX = CAT.centerX + 4 + pose.trunk.x * 0.36;
+  const tailY = seat - 3;
+  const tip = pose.tailTip * 0.68;
+  const sway = pose.tail * 0.46;
+  if (breed === "silver") {
     return [
       headOval(0, 3, 74, 52), headOval(-1, 17, 85, 28),
       headOval(-54, -48, 18, 23, -7), headOval(54, -50, 18, 23, -7),
@@ -59,13 +85,23 @@ function hitShapes(pose: Pose, breed: BreedId): HitEllipse[] {
     ];
   }
 
+  const point = breed === "cream";
+  const solid = breed === "charcoal";
+  const earsX = point ? 54 : 50;
+  const earsY = solid ? -51 : -55;
+  const earsHeight = solid ? 29 : 31;
+  const hipWidth = point ? 55 : solid ? 75 : 67;
+
   return [
-    { x: headX, y: headY + 5, rx: 66, ry: 53 },
-    { x: headX - 49, y: headY - 49, rx: 19, ry: 28 },
-    { x: headX + 48, y: headY - 46, rx: 19, ry: 27 },
-    { x: CAT.centerX + 9 + pose.trunk.x, y: 268 + pose.trunk.y * 0.66, rx: 62, ry: 67 },
-    { x: CAT.centerX + 8 + pose.trunk.x, y: 321 + pose.trunk.y * 0.3, rx: 61, ry: 22 },
-    { x: CAT.centerX + 130 + pose.trunk.x, y: 282 + pose.trunk.y * 0.28 + pose.tailTip * 0.68, rx: 28, ry: 24 },
+    headOval(0, 4, point ? 65 : 73, 53),
+    headOval(-earsX, earsY, 19, earsHeight, -7),
+    headOval(earsX, earsY + 3, 19, earsHeight, -7),
+    { x: bodyX, y: shoulder + 33, rx: hipWidth - 5, ry: 52 },
+    { x: bodyX + 8, y: seat - 48, rx: hipWidth, ry: 51 },
+    ...SHORT_TAILS[breed].map(([x, y, rx, ry, slope]) => ({
+      x: tailX + x, y: tailY + y + lerp(sway, tip, clamp((-y - 30) / 40, 0, 1)),
+      rx, ry, slope,
+    })),
   ];
 }
 

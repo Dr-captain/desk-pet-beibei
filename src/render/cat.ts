@@ -2,20 +2,65 @@ import { clamp, lerp } from "../core/mathx";
 import { CLOSED_LID_THRESHOLD, type Pose } from "../pet/types";
 import { CAT, type Pt } from "../scene/layout";
 import { DOMI_HEAD_TILT, headFrame, projectedPath, type Curve, type Point, type Project } from "./head-frame";
-import { drawLonghairTexture } from "./longhair-texture";
+import { drawCoatTexture, drawFaceTexture } from "./coat-texture";
+import { drawGingerMarkings, drawPointMask } from "./shorthair-markings";
 import type { Palette } from "./palette";
 import { clipToDeskProps, fillEllipse } from "./path";
 
 type Side = -1 | 1;
 
-const HEAD: Curve[] = [
-  [22, -50, 43, -40, 53, -24],
-  [63, -10, 69, 7, 66, 23],
-  [62, 44, 39, 54, 16, 56],
-  [-11, 59, -40, 54, -57, 40],
-  [-73, 27, -71, 7, -62, -12],
-  [-52, -36, -31, -49, -4, -48],
-];
+interface ShorthairFace {
+  contour: Curve[];
+  earTip: Point;
+  earRadius: number;
+  eyeSpacing: number;
+  eyeWidth: number;
+  eyeHeight: number;
+  eyeTilt: number;
+  pupilWidth: number;
+}
+
+const CHARCOAL_FACE: ShorthairFace = {
+  contour: [
+    [19, -51, 45, -44, 57, -26], [65, -17, 69, -4, 69, 4],
+    [72, 10, 74, 17, 73, 21], [71, 20, 69, 19, 68, 19],
+    [67, 40, 43, 53, 18, 55], [-13, 60, -44, 53, -59, 40],
+    [-69, 32, -72, 26, -73, 18], [-72, 18, -70, 18, -69, 18],
+    [-73, 1, -66, -16, -57, -27], [-43, -43, -24, -49, -4, -48],
+  ],
+  earTip: [49, -75], earRadius: 8, eyeSpacing: 27,
+  eyeWidth: 16.3, eyeHeight: 12.6, eyeTilt: 0.055, pupilWidth: 0.58,
+};
+
+const POINT_FACE: ShorthairFace = {
+  contour: [
+    [21, -50, 47, -39, 57, -24], [64, -15, 67, -5, 65, 7],
+    [62, 23, 47, 32, 29, 41], [17, 48, 9, 54, -1, 54],
+    [-11, 55, -21, 48, -31, 42], [-49, 32, -62, 23, -65, 8],
+    [-68, -5, -63, -19, -53, -29], [-42, -41, -22, -49, -4, -48],
+  ],
+  earTip: [60, -84], earRadius: 4.3, eyeSpacing: 25.5,
+  eyeWidth: 15.7, eyeHeight: 11.9, eyeTilt: 0.21, pupilWidth: 0.47,
+};
+
+const GINGER_FACE: ShorthairFace = {
+  contour: [
+    [16, -51, 42, -43, 53, -28], [62, -16, 65, -4, 69, 2],
+    [68, 4, 66, 4, 65, 4], [67, 12, 71, 16, 74, 17],
+    [72, 20, 68, 22, 65, 22], [65, 30, 63, 34, 61, 36],
+    [50, 45, 27, 53, 7, 55], [-15, 57, -39, 50, -55, 41],
+    [-62, 37, -66, 32, -68, 26], [-65, 26, -63, 26, -62, 25],
+    [-67, 23, -72, 18, -74, 13], [-70, 12, -67, 10, -65, 9],
+    [-68, -7, -61, -22, -52, -31], [-39, -44, -19, -49, -4, -48],
+  ],
+  earTip: [52, -82], earRadius: 5.5, eyeSpacing: 25.8,
+  eyeWidth: 15.5, eyeHeight: 14.4, eyeTilt: 0.115, pupilWidth: 0.61,
+};
+
+function shorthairFace(pal: Palette): ShorthairFace {
+  if (pal.point) return POINT_FACE;
+  return pal.stripe ? GINGER_FACE : CHARCOAL_FACE;
+}
 
 const LONGHAIR_HEAD: Curve[] = [
   [17, -51, 42, -43, 53, -31],
@@ -41,24 +86,6 @@ const LONGHAIR_HEAD: Curve[] = [
   [-68, -10, -70, -11, -72, -12],
   [-61, -19, -60, -28, -48, -34],
   [-34, -44, -17, -49, -4, -48],
-];
-
-const POINT_MASK: Curve[] = [
-  [16, -30, 33, -34, 43, -22],
-  [57, -6, 51, 17, 34, 32],
-  [22, 44, 10, 49, 1, 49],
-  [-10, 49, -24, 44, -37, 32],
-  [-54, 16, -56, -5, -43, -21],
-  [-31, -35, -15, -31, 0, -24],
-];
-
-const MUZZLE: Curve[] = [
-  [14, 11, 29, 13, 35, 23],
-  [42, 33, 33, 42, 21, 43],
-  [12, 43, 7, 48, 0, 48],
-  [-7, 48, -12, 44, -21, 44],
-  [-34, 42, -41, 34, -35, 24],
-  [-28, 13, -15, 11, 0, 17],
 ];
 
 function earProject(project: Project, pose: Pose, side: Side): Project {
@@ -110,48 +137,53 @@ function drawEar(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, pa
     drawLonghairEar(ctx, (x, y, z) => ear(side * x, side === -1 ? y + 2 : y, z), pal);
     return;
   }
-  const x = side * 37;
-  const base = x - side * 6;
-  const tip = x + side * 14;
-  const tipY = side === -1 ? -87 : -80;
+  const profile = shorthairFace(pal);
+  const [tipX, tipY] = profile.earTip;
+  const round = profile.earRadius;
+  const outward: Project = (x, y, z) => ear(side * x, y + (side === 1 ? 3 : 0), z);
+  const top = outward(tipX, tipY, -7);
+  const base = outward(46, -27, -7);
+  const fur = ctx.createLinearGradient(top.x, top.y, base.x, base.y);
+  fur.addColorStop(0, pal.point?.dark ?? pal.furLight);
+  fur.addColorStop(0.52, pal.point?.light ?? pal.fur);
+  fur.addColorStop(1, pal.furDark);
+  ctx.fillStyle = fur;
+  ctx.fill(projectedPath(outward, [19, -28], [
+    [24, -41, tipX - round * 2, tipY + round * 0.7, tipX - round * 0.65, tipY],
+    [tipX + round * 0.6, tipY - round, tipX + round * 1.25, tipY, tipX + round * 1.45, tipY + round],
+    [tipX + round * 2.3, tipY + 23, 66, -37, 58, -19],
+    [46, -16, 32, -20, 19, -28],
+  ], -7));
 
-  const outer = projectedPath(ear, [base - 20, -13], [
-    [x - 28, -38, tip - 13, tipY + 12, tip - 5, tipY + 2],
-    [tip, tipY - 4, tip + 5, tipY, tip + 8, tipY + 6],
-    [tip + 16, tipY + 24, x + 17, -38, base + 19, -13],
-  ], -7);
-  const inner = projectedPath(ear, [x - 15, -37], [
-    [x - 13, -48, tip - 7, tipY + 21, tip - 2, tipY + 13],
-    [tip + 1, tipY + 9, tip + 4, tipY + 13, tip + 5, tipY + 19],
-    [tip + 9, tipY + 30, x + 14, -48, x + 14, -37],
-    [x + 2, -40, x - 4, -39, x - 15, -37],
-  ], -6);
-
-  const top = ear(tip - 8, tipY);
-  const root = ear(x + 12, -27);
-  const outerFur = ctx.createLinearGradient(top.x, top.y, root.x, root.y);
-  outerFur.addColorStop(0, pal.point?.dark ?? pal.furLight);
-  outerFur.addColorStop(0.68, pal.point?.light ?? pal.fur);
-  outerFur.addColorStop(1, pal.fur);
-  ctx.fillStyle = outerFur;
-  ctx.fill(outer);
-
-  const lining = ctx.createLinearGradient(top.x, top.y, root.x, root.y);
-  lining.addColorStop(0.2, pal.innerEar);
-  lining.addColorStop(0.92, pal.innerEarShade);
+  const lining = ctx.createLinearGradient(top.x, top.y, base.x, base.y);
+  lining.addColorStop(0, pal.innerEar);
+  lining.addColorStop(0.59, pal.innerEar);
+  lining.addColorStop(1, pal.innerEarShade);
   ctx.fillStyle = lining;
-  ctx.fill(inner);
+  ctx.fill(projectedPath(outward, [32, -35], [
+    [37, -46, tipX - 3, tipY + 13, tipX + 1, tipY + 9],
+    [tipX + round + 1, tipY + 14, 60, -43, 54, -31],
+    [49, -29, 40, -31, 32, -35],
+  ], -6));
+  // 耳廓边缘的一撮短毛在耳尖摆动时跟随耳朵投影。
+  ctx.fillStyle = `${pal.rimLight}79`;
+  ctx.fill(projectedPath(outward, [39, -33], [
+    [46, -38, 50, -44, 53, -49], [52, -44, 50, -40, 48, -38],
+    [53, -40, 55, -42, 58, -45], [55, -37, 49, -33, 44, -31],
+  ], -5));
 }
 
-function bodyPath(x: number, y: number, bottom: number, lean: number): Path2D {
+function bodyPath(x: number, y: number, bottom: number, lean: number, pal: Palette): Path2D {
+  const shoulder = pal.point ? 38 : pal.stripe ? 47 : 57;
+  const haunch = pal.point ? 62 : pal.stripe ? 76 : 84;
   const path = new Path2D();
   path.moveTo(x - 23, y - 12);
-  path.bezierCurveTo(x + 5, y - 21, x + 35, y - 14, x + 48, y + 9);
-  path.bezierCurveTo(x + 60, y + 30, x + 76, bottom - 59, x + 77, bottom - 31);
-  path.bezierCurveTo(x + 78, bottom - 9, x + 62, bottom, x + 34, bottom + 2);
-  path.bezierCurveTo(x + 16, bottom + 4, x - 19, bottom + 3, x - 36, bottom - 4);
-  path.bezierCurveTo(x - 63, bottom - 14, x - 62 - lean, bottom - 42, x - 52, y + 27);
-  path.bezierCurveTo(x - 43, y + 5, x - 39, y - 7, x - 23, y - 12);
+  path.bezierCurveTo(x + 3, y - 20, x + shoulder - 7, y - 11, x + shoulder, y + 12);
+  path.bezierCurveTo(x + shoulder + 8, y + 35, x + haunch, bottom - 65, x + haunch, bottom - 37);
+  path.bezierCurveTo(x + haunch + 1, bottom - 10, x + haunch - 19, bottom + 2, x + 30, bottom + 2);
+  path.bezierCurveTo(x + 7, bottom + 4, x - 20, bottom + 3, x - 34, bottom - 4);
+  path.bezierCurveTo(x - shoulder - 14 - lean, bottom - 18, x - shoulder - 11 - lean, bottom - 45, x - shoulder - 3, y + 30);
+  path.bezierCurveTo(x - shoulder + 2, y + 7, x - 40, y - 7, x - 23, y - 12);
   path.closePath();
   return path;
 }
@@ -171,27 +203,82 @@ function longhairBody(x: number, y: number, bottom: number, lean: number): Path2
   return body;
 }
 
-function drawTail(ctx: CanvasRenderingContext2D, x: number, y: number, pose: Pose, pal: Palette): void {
+function drawShorthairTail(ctx: CanvasRenderingContext2D, x: number, y: number, pose: Pose, pal: Palette): void {
+  const sway = pose.tail * 0.46;
+  const tip = pose.tailTip * 0.68;
+  ctx.save();
+  ctx.translate(x, y);
+  const tail = new Path2D();
+  tail.moveTo(43, -19);
+  if (pal.point) {
+    tail.bezierCurveTo(79, -23, 108, -13 + sway, 128, -33 + sway);
+    tail.bezierCurveTo(147, -52 + sway, 148, -77 + tip, 129, -89 + tip);
+    tail.bezierCurveTo(122, -94 + tip, 125, -98 + tip, 132, -94 + tip);
+    tail.bezierCurveTo(159, -82 + tip, 166, -51 + sway, 145, -26 + sway);
+    tail.bezierCurveTo(128, -3 + sway, 97, 6, 57, 5);
+  } else if (pal.stripe) {
+    tail.bezierCurveTo(78, -29, 111, -15 + sway, 128, -39 + sway);
+    tail.bezierCurveTo(139, -54 + sway, 126, -65 + tip, 116, -63 + tip);
+    tail.bezierCurveTo(104, -61 + tip, 106, -70 + tip, 119, -74 + tip);
+    tail.bezierCurveTo(143, -80 + tip, 162, -59 + sway, 151, -33 + sway);
+    tail.bezierCurveTo(142, -8 + sway, 105, 10, 57, 5);
+  } else {
+    tail.bezierCurveTo(76, -29, 110, -21 + sway, 122, -41 + sway);
+    tail.bezierCurveTo(132, -58 + tip, 118, -65 + tip, 110, -55 + tip);
+    tail.bezierCurveTo(103, -46 + tip, 96, -51 + tip, 101, -62 + tip);
+    tail.bezierCurveTo(112, -85 + tip, 144, -78 + tip, 150, -58 + tip);
+    tail.bezierCurveTo(163, -17 + sway, 117, 13, 57, 5);
+  }
+  tail.closePath();
+  const coat = ctx.createLinearGradient(82, 0, 137, -78 + tip);
+  coat.addColorStop(0, pal.furDark);
+  coat.addColorStop(0.42, pal.point?.light ?? pal.fur);
+  coat.addColorStop(1, pal.point?.dark ?? pal.furLight);
+  ctx.fillStyle = coat;
+  ctx.fill(tail);
+
+  if (pal.stripe) {
+    // 斑环在尾弯的外侧宽、内侧收尖，沿尾梢的弯曲换向。
+    ctx.clip(tail);
+    ctx.fillStyle = pal.stripe;
+    ctx.beginPath();
+    ctx.moveTo(90, 9 + sway);
+    ctx.quadraticCurveTo(90, -6 + sway, 84, -22 + sway);
+    ctx.bezierCurveTo(93, -17 + sway, 99, -2 + sway, 98, 9 + sway);
+    ctx.moveTo(115, 5 + sway);
+    ctx.quadraticCurveTo(112, -12 + sway, 103, -23 + sway);
+    ctx.bezierCurveTo(113, -18 + sway, 122, -8 + sway, 124, 3 + sway);
+    ctx.moveTo(143, -12 + sway);
+    ctx.quadraticCurveTo(134, -23 + sway, 121, -29 + sway);
+    ctx.quadraticCurveTo(136, -28 + sway, 150, -20 + sway);
+    ctx.moveTo(157, -41 + sway);
+    ctx.quadraticCurveTo(146, -45 + sway, 131, -43 + sway);
+    ctx.quadraticCurveTo(142, -50 + sway, 157, -49 + sway);
+    ctx.moveTo(146, -73 + tip);
+    ctx.quadraticCurveTo(136, -68 + tip, 129, -59 + tip);
+    ctx.quadraticCurveTo(131, -69 + tip, 139, -77 + tip);
+    ctx.moveTo(101, -60 + tip);
+    ctx.lineTo(120, -58 + tip);
+    ctx.quadraticCurveTo(117, -69 + tip, 126, -78 + tip);
+    ctx.lineTo(100, -78 + tip);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawLonghairTail(ctx: CanvasRenderingContext2D, x: number, y: number, pose: Pose, pal: Palette): void {
   const sway = pose.tail * 0.46;
   const tip = pose.tailTip * 0.68;
   const path = new Path2D();
   path.moveTo(x + 44, y - 17);
-  if (pal.longhair) {
-    path.bezierCurveTo(x + 82, y - 28, x + 106, y - 14 + sway, x + 120, y - 43 + sway);
-    path.bezierCurveTo(x + 128, y - 62 + tip, x + 107, y - 60 + tip, x + 95, y - 68 + tip);
-    path.quadraticCurveTo(x + 105, y - 69 + tip, x + 110, y - 72 + tip);
-    path.quadraticCurveTo(x + 102, y - 74 + tip, x + 95, y - 84 + tip);
-    path.bezierCurveTo(x + 112, y - 78 + tip, x + 127, y - 91 + tip, x + 145, y - 76 + tip);
-    path.bezierCurveTo(x + 158, y - 67 + tip, x + 163, y - 50 + sway, x + 159, y - 38 + sway);
-    path.quadraticCurveTo(x + 157, y - 44 + sway, x + 155, y - 46 + sway);
-    path.bezierCurveTo(x + 151, y - 11 + sway, x + 119, y + 10, x + 59, y + 5);
-  } else {
-    path.bezierCurveTo(x + 77, y - 26, x + 98, y - 8 + sway, x + 122, y - 27 + sway);
-    path.bezierCurveTo(x + 144, y - 44 + sway, x + 127, y - 66 + tip, x + 110, y - 52 + tip);
-    path.bezierCurveTo(x + 98, y - 42 + tip, x + 89, y - 55 + tip, x + 101, y - 68 + tip);
-    path.bezierCurveTo(x + 123, y - 91 + tip, x + 156, y - 70 + tip, x + 154, y - 46 + sway);
-    path.bezierCurveTo(x + 153, y - 11 + sway, x + 110, y + 15, x + 59, y + 5);
-  }
+  path.bezierCurveTo(x + 82, y - 28, x + 106, y - 14 + sway, x + 120, y - 43 + sway);
+  path.bezierCurveTo(x + 128, y - 62 + tip, x + 107, y - 60 + tip, x + 95, y - 68 + tip);
+  path.quadraticCurveTo(x + 105, y - 69 + tip, x + 110, y - 72 + tip);
+  path.quadraticCurveTo(x + 102, y - 74 + tip, x + 95, y - 84 + tip);
+  path.bezierCurveTo(x + 112, y - 78 + tip, x + 127, y - 91 + tip, x + 145, y - 76 + tip);
+  path.bezierCurveTo(x + 158, y - 67 + tip, x + 163, y - 50 + sway, x + 159, y - 38 + sway);
+  path.quadraticCurveTo(x + 157, y - 44 + sway, x + 155, y - 46 + sway);
+  path.bezierCurveTo(x + 151, y - 11 + sway, x + 119, y + 10, x + 59, y + 5);
   path.bezierCurveTo(x + 46, y + 3, x + 38, y - 8, x + 44, y - 17);
   path.closePath();
 
@@ -202,47 +289,29 @@ function drawTail(ctx: CanvasRenderingContext2D, x: number, y: number, pose: Pos
   ctx.fillStyle = fur;
   ctx.fill(path);
 
-  if (pal.longhair) {
-    ctx.save();
-    ctx.clip(path);
-    const plume = ctx.createLinearGradient(x + 105, y - 76 + tip, x + 149, y - 14 + sway);
-    plume.addColorStop(0, `${pal.rimLight}78`);
-    plume.addColorStop(0.56, `${pal.furLight}24`);
-    plume.addColorStop(1, `${pal.furLight}00`);
-    ctx.fillStyle = plume;
-    ctx.beginPath();
-    ctx.moveTo(x + 97, y - 80 + tip);
-    ctx.bezierCurveTo(x + 117, y - 69 + tip, x + 143, y - 83 + tip, x + 151, y - 50 + sway);
-    ctx.bezierCurveTo(x + 139, y - 71 + tip, x + 122, y - 65 + tip, x + 108, y - 69 + tip);
-    ctx.quadraticCurveTo(x + 143, y - 61 + tip, x + 137, y - 34 + sway);
-    ctx.bezierCurveTo(x + 135, y - 64 + tip, x + 109, y - 57 + tip, x + 97, y - 80 + tip);
-    ctx.fill();
-    ctx.translate(x + 125, y - 46 + (sway + tip) * 0.5);
-    ctx.rotate(-0.72);
-    ctx.globalAlpha *= 0.55;
-    drawLonghairTexture(ctx, "ruff");
-    ctx.restore();
-  }
-
-  if (pal.stripe) {
-    ctx.save();
-    ctx.clip(path);
-    ctx.strokeStyle = pal.stripe;
-    ctx.globalAlpha *= 0.72;
-    ctx.lineWidth = 9;
-    ctx.beginPath();
-    ctx.moveTo(x + 99, y - 25 + sway);
-    ctx.quadraticCurveTo(x + 108, y - 8 + sway, x + 116, y + 10 + sway);
-    ctx.moveTo(x + 129, y - 51 + sway);
-    ctx.quadraticCurveTo(x + 141, y - 37 + sway, x + 156, y - 27 + sway);
-    ctx.moveTo(x + 109, y - 58 + tip);
-    ctx.quadraticCurveTo(x + 122, y - 65 + tip, x + 114, y - 82 + tip);
-    ctx.stroke();
-    ctx.restore();
-  }
+  ctx.save();
+  ctx.clip(path);
+  const plume = ctx.createLinearGradient(x + 105, y - 76 + tip, x + 149, y - 14 + sway);
+  plume.addColorStop(0, `${pal.rimLight}78`);
+  plume.addColorStop(0.56, `${pal.furLight}24`);
+  plume.addColorStop(1, `${pal.furLight}00`);
+  ctx.fillStyle = plume;
+  ctx.beginPath();
+  ctx.moveTo(x + 97, y - 80 + tip);
+  ctx.bezierCurveTo(x + 117, y - 69 + tip, x + 143, y - 83 + tip, x + 151, y - 50 + sway);
+  ctx.bezierCurveTo(x + 139, y - 71 + tip, x + 122, y - 65 + tip, x + 108, y - 69 + tip);
+  ctx.quadraticCurveTo(x + 143, y - 61 + tip, x + 137, y - 34 + sway);
+  ctx.bezierCurveTo(x + 135, y - 64 + tip, x + 109, y - 57 + tip, x + 97, y - 80 + tip);
+  ctx.fill();
+  ctx.translate(x + 125, y - 46 + (sway + tip) * 0.5);
+  ctx.rotate(-0.72);
+  ctx.globalAlpha *= 0.55;
+  drawCoatTexture(ctx, "ruff");
+  ctx.restore();
 }
 
 interface Foreleg {
+  side: Side;
   silhouette: Path2D;
   start: Pt;
   paw: Pt;
@@ -250,12 +319,15 @@ interface Foreleg {
   rim: { from: Point; curve: Curve; strength: number };
 }
 
-function foreleg(pose: Pose, side: Side, longhair: boolean): Foreleg {
+function foreleg(pose: Pose, side: Side, pal: Palette): Foreleg {
   const paw = side === -1 ? pose.left : pose.right;
   const mount = side === -1 ? CAT.mountLeft : CAT.mountRight;
+  // 短毛猫从胸廓内侧出爪，肩端不会在转头或远伸时翻到颈侧。
+  const inset = pal.point ? 10 : pal.longhair ? 0 : 3;
+  const drop = pal.point ? 17 : pal.longhair ? 0 : 7;
   const start = {
-    x: mount.x + pose.trunk.x * 0.9,
-    y: mount.y + pose.trunk.y * 0.75 + pose.breath,
+    x: mount.x - side * inset + pose.trunk.x * 0.9,
+    y: mount.y + drop + pose.trunk.y * 0.75 + pose.breath,
   };
 
   const dx = paw.x - start.x;
@@ -269,9 +341,10 @@ function foreleg(pose: Pose, side: Side, longhair: boolean): Foreleg {
     start.y + dy * t + ny * offset,
   ];
 
-  const shoulderWidth = longhair ? 25 : 22;
-  const palm = longhair ? 15.5 : 14;
-  const upperStart = coordinates(-0.11, shoulderWidth * 0.65);
+  const shoulderWidth = pal.point ? 17 : pal.stripe ? 21 : 25;
+  const palm = pal.point ? 11.4 : pal.stripe ? 14.2 : 15.5;
+  const upperRoot = pal.longhair ? -0.11 : -0.035;
+  const upperStart = coordinates(upperRoot, shoulderWidth * 0.65);
   const upperCurve: Curve = [
     ...coordinates(0.25, shoulderWidth + bend),
     ...coordinates(0.74, palm + bend),
@@ -281,37 +354,34 @@ function foreleg(pose: Pose, side: Side, longhair: boolean): Foreleg {
   const lowerCurve: Curve = [
     ...coordinates(0.7, -palm + bend),
     ...coordinates(0.25, -shoulderWidth + bend),
-    ...coordinates(-0.11, -shoulderWidth * 0.65),
+    ...coordinates(upperRoot, -shoulderWidth * 0.65),
   ];
   const path = new Path2D();
   path.moveTo(...upperStart);
   path.bezierCurveTo(...upperCurve);
-  if (longhair) {
-    // 趾尖跟随爪端旋转，伸向远端按键时仍保持圆厚的形状。
-    const toe = (across: number, ahead: number): Point => [
-      paw.x + nx * across - ny * ahead,
-      paw.y + ny * across + nx * ahead,
-    ];
+  // 趾尖跟随爪端旋转，伸向远端按键时仍保持圆厚的形状。
+  const toe = (across: number, ahead: number): Point => [
+    paw.x + nx * across - ny * ahead,
+    paw.y + ny * across + nx * ahead,
+  ];
+  if (pal.longhair) {
     path.bezierCurveTo(...toe(16, 3), ...toe(11, 9), ...toe(5, 8.5));
     path.bezierCurveTo(...toe(1, 11), ...toe(-3, 11), ...toe(-6, 8.5));
     path.bezierCurveTo(...toe(-13, 9), ...toe(-16, 4), ...lowerStart);
   } else {
-    path.bezierCurveTo(
-      paw.x + nx * palm + Math.cos(angle) * 12,
-      paw.y + ny * palm + Math.sin(angle) * 12,
-      paw.x - nx * palm + Math.cos(angle) * 12,
-      paw.y - ny * palm + Math.sin(angle) * 12,
-      ...lowerStart,
-    );
+    path.bezierCurveTo(...toe(palm + 0.6, 3), ...toe(palm * 0.62, 8), ...toe(3.8, 7.8));
+    path.bezierCurveTo(...toe(1.6, 10), ...toe(-2.4, 10), ...toe(-4.7, 8.3));
+    path.bezierCurveTo(...toe(-palm * 0.68, 9), ...toe(-palm - 0.8, 3), ...lowerStart);
   }
   path.bezierCurveTo(...lowerCurve);
-  path.quadraticCurveTo(...coordinates(-0.27, 0), ...upperStart);
+  path.quadraticCurveTo(...coordinates(pal.longhair ? -0.27 : -0.12, 0), ...upperStart);
   path.closePath();
 
   // 光线从左上方来，两边互换时亮度先降到零。
   const facingLight = -0.32 * nx - 0.95 * ny;
   const illuminated = facingLight >= 0;
   return {
+    side,
     silhouette: path,
     start,
     paw,
@@ -350,21 +420,22 @@ function drawForelegRim(ctx: CanvasRenderingContext2D, leg: Foreleg, color: stri
 }
 
 function drawEye(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, pal: Palette, side: Side): void {
-  const center = project(side * 25.5, -1 + side * 0.5, 25);
+  const profile = pal.longhair ? undefined : shorthairFace(pal);
+  const center = project(side * (profile?.eyeSpacing ?? 25.5), -1 + side * 0.5, 25);
   const farSide = Math.max(0, -side * pose.headYaw);
-  // 长毛猫转头时两眼随脸移动，保持相同的眼形大小。
-  const rx = pal.longhair ? 15.4 : 15.8 - 9 * farSide;
-  const ry = pal.longhair ? 13.8 : 16.4 - 4.2 * farSide;
+  // 短毛猫转头时远侧眼角缩短，Domi 的两只圆眼保持原本的尺寸。
+  const rx = profile ? profile.eyeWidth - 6.8 * farSide : 15.4;
+  const ry = profile ? profile.eyeHeight - 2.5 * farSide : 13.8;
   const closed = clamp(pose.closed, 0, 1);
 
   ctx.save();
   ctx.translate(center.x, center.y);
-  ctx.rotate((pal.longhair ? DOMI_HEAD_TILT - side * 0.11 : side * 0.12) + pose.headYaw * 0.1);
+  ctx.rotate((profile ? -side * profile.eyeTilt : DOMI_HEAD_TILT - side * 0.11) + pose.headYaw * 0.1);
   if (closed >= CLOSED_LID_THRESHOLD) {
     ctx.beginPath();
     ctx.moveTo(-rx * 0.79, 0);
     ctx.quadraticCurveTo(0, ry * 0.55, rx * 0.79, -1);
-    ctx.strokeStyle = pal.lid;
+    ctx.strokeStyle = pal.point ? pal.pupil : pal.lid;
     ctx.lineWidth = 2.2;
     ctx.stroke();
     ctx.restore();
@@ -374,14 +445,16 @@ function drawEye(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, pa
   ctx.translate(0, closed * 2.5);
   ctx.scale(1, 1 - closed);
   ctx.beginPath();
-  ctx.moveTo(-rx, 0);
-  if (pal.longhair) {
+  if (!profile) {
+    ctx.moveTo(-rx, 0);
     ctx.bezierCurveTo(-rx * 0.96, -ry * 0.7, -rx * 0.48, -ry * 0.94, 0, -ry * 0.94);
     ctx.bezierCurveTo(rx * 0.65, -ry * 0.94, rx * 0.97, -ry * 0.52, rx, -0.8);
     ctx.bezierCurveTo(rx * 0.91, ry * 1.13, -rx * 0.81, ry * 1.29, -rx, 0);
   } else {
-    ctx.bezierCurveTo(-rx * 0.95, -ry * 1.14, rx * 0.8, -ry * 1.25, rx, -1);
-    ctx.bezierCurveTo(rx * 0.96, ry * 0.94, -rx * 0.84, ry * 1.1, -rx, 0);
+    const outward = side * rx;
+    ctx.moveTo(-outward, ry * 0.19);
+    ctx.bezierCurveTo(-outward * 0.70, -ry * 1.06, outward * 0.54, -ry * 1.30, outward, -ry * 0.17);
+    ctx.bezierCurveTo(outward * 0.81, ry * 1.05, -outward * 0.52, ry * 1.16, -outward, ry * 0.19);
   }
   ctx.closePath();
   const iris = ctx.createLinearGradient(0, -ry, 0, ry);
@@ -397,7 +470,7 @@ function drawEye(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, pa
 
   const px = clamp(pose.gaze.x * 0.95 + 0.8, -rx * 0.48, rx * 0.48);
   const py = clamp(pose.gaze.y * 0.78 - 1.1, -ry * 0.36, ry * 0.36);
-  if (pal.longhair) {
+  if (!profile) {
     const pupil = ctx.createLinearGradient(px, py - ry, px, py + ry);
     pupil.addColorStop(0.35, pal.pupil);
     pupil.addColorStop(1, pal.lid);
@@ -405,35 +478,17 @@ function drawEye(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, pa
     fillEllipse(ctx, px - 3.2, py - 4.6, 2.45, 2.1, "#fffaf1");
     fillEllipse(ctx, px + 3.5, py + 3.4, 0.95, 0.8, "#e2ddd195");
   } else {
-    fillEllipse(ctx, px, py, rx * 0.51, ry * 0.63, pal.pupil);
-    fillEllipse(ctx, px - 3.1, py - 4.4, 2.8, 2.45, "#fff8ec");
-    fillEllipse(ctx, px + 3.5, py + 3.5, 1.15, 1, "#fff8ec9f");
-  }
-  ctx.restore();
-}
-
-function drawTabbyMarkings(ctx: CanvasRenderingContext2D, project: Project, stripe: string): void {
-  ctx.save();
-  ctx.globalAlpha *= 0.78;
-  ctx.fillStyle = stripe;
-  ctx.fill(projectedPath(project, [-8, -49], [
-    [-4, -40, -3, -28, 1, -22],
-    [6, -28, 5, -41, 9, -49],
-  ], 7));
-  for (const side of [-1, 1] as const) {
-    ctx.fill(projectedPath(project, [side * 17, -48], [
-      [side * 22, -47, side * 26, -45, side * 29, -43],
-      [side * 25, -38, side * 22, -28, side * 14, -26],
-      [side * 16, -31, side * 18, -41, side * 17, -48],
-    ], 7));
-    ctx.fill(projectedPath(project, [side * 64, 0], [
-      [side * 60, 5, side * 53, 10, side * 43, 11],
-      [side * 49, 14, side * 59, 14, side * 67, 11],
-    ], 9));
-    ctx.fill(projectedPath(project, [side * 66, 19], [
-      [side * 59, 24, side * 52, 26, side * 44, 26],
-      [side * 51, 31, side * 59, 31, side * 65, 28],
-    ], 9));
+    const pupil = ctx.createLinearGradient(0, -ry, 0, ry);
+    pupil.addColorStop(0.4, pal.pupil);
+    pupil.addColorStop(1, pal.lid);
+    fillEllipse(ctx, px, py + 0.7, rx * profile.pupilWidth, ry * 0.85, pupil);
+    const shade = ctx.createLinearGradient(0, -ry, 0, ry * 0.18);
+    shade.addColorStop(0, `${pal.lid}87`);
+    shade.addColorStop(1, `${pal.lid}00`);
+    ctx.fillStyle = shade;
+    ctx.fillRect(-rx, -ry, rx * 2, ry * 1.18);
+    fillEllipse(ctx, px - 2.6, py - 3.1, 2.25, 1.95, "#fff8ec");
+    fillEllipse(ctx, px + 3.2, py + 3.3, 0.95, 0.78, `${pal.irisLight}cb`);
   }
   ctx.restore();
 }
@@ -501,15 +556,6 @@ function drawLonghairMarkings(ctx: CanvasRenderingContext2D, project: Project, p
     ], 10));
   }
 
-  // 毛纹是一层低对比度的底色，鼻子与眼睛仍按各自的深度单独投影。
-  const center = project(0, 0, 6);
-  const right = project(50, 0, 6);
-  const down = project(0, 50, 6);
-  ctx.save();
-  ctx.transform((right.x - center.x) / 50, (right.y - center.y) / 50,
-    (down.x - center.x) / 50, (down.y - center.y) / 50, center.x, center.y);
-  drawLonghairTexture(ctx, "face");
-  ctx.restore();
 }
 
 function drawFace(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, pal: Palette): void {
@@ -519,14 +565,11 @@ function drawFace(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, p
       blendFur(ctx, project(side * 12, 24, 24), 23, 15, pal.muzzle, 0.95);
     }
   } else {
-    const muzzle = projectedPath(project, [0, 17], MUZZLE, 19);
-    const top = project(-11, 20, 19);
-    const bottom = project(14, 48, 19);
-    const cheek = ctx.createLinearGradient(top.x, top.y, bottom.x, bottom.y);
-    cheek.addColorStop(0, pal.stripe ? pal.muzzle : `${pal.muzzle}a6`);
-    cheek.addColorStop(1, pal.stripe ? pal.belly : `${pal.muzzle}12`);
-    ctx.fillStyle = cheek;
-    ctx.fill(muzzle);
+    // 胡须垫各自从鼻翼鼓起，亮色沿着下颌向外消散。
+    blendFur(ctx, project(0, 33, 20), 35, 19, pal.muzzle, pal.point ? 0.43 : 0.76);
+    for (const side of [-1, 1] as const) {
+      blendFur(ctx, project(side * 13, 23, 24), 21, 14, pal.muzzle, pal.stripe ? 0.98 : 0.75);
+    }
   }
 
   drawEye(ctx, project, pose, pal, -1);
@@ -554,16 +597,18 @@ function drawFace(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, p
       continue;
     }
     for (let i = 0; i < 3; i += 1) {
-      const from = project(side * (27 + i), 22 + i * 4.4, 24);
-      const middle = project(side * 44, 19 + i * 7.4, 18);
-      const to = project(side * (69 - i * 4), 17 + i * 11, 10);
+      const from = project(side * (18 + i * 2), 21 + i * 3.4, 25);
+      const middle = project(side * (43 + i), 11 + i * 8.5, 18);
+      const to = project(side * (73 - i * 3), 11 + i * 12 + side * 1.25, 9);
       ctx.beginPath();
       ctx.moveTo(from.x, from.y);
       ctx.quadraticCurveTo(middle.x, middle.y, to.x, to.y);
       ctx.stroke();
     }
-    const spot = project(side * 20, 25, 25);
-    fillEllipse(ctx, spot.x, spot.y, 1.15, 1.15, pal.whisker);
+    for (const [x, y] of [[15, 21], [20, 23], [15, 26]]) {
+      const dot = project(side * x, y, 25);
+      fillEllipse(ctx, dot.x, dot.y, 0.92, 0.79, pal.lid);
+    }
   }
   ctx.restore();
 
@@ -605,7 +650,7 @@ function drawCatHead(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette, he
   drawEar(ctx, project, pose, pal, -1);
   drawEar(ctx, project, pose, pal, 1);
 
-  const head = projectedPath(project, [-4, -48], pal.longhair ? LONGHAIR_HEAD : HEAD);
+  const head = projectedPath(project, [-4, -48], pal.longhair ? LONGHAIR_HEAD : shorthairFace(pal).contour);
   const top = project(-31, -29, 4);
   const middle = project(1, 7, 5);
   let fur: CanvasGradient;
@@ -627,19 +672,24 @@ function drawCatHead(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette, he
 
   ctx.save();
   ctx.clip(head);
-  if (pal.point) {
-    const mask = projectedPath(project, [0, -24], POINT_MASK, 15);
-    const forehead = project(-19, -36, 15);
-    const chin = project(12, 42, 15);
-    const point = ctx.createLinearGradient(forehead.x, forehead.y, chin.x, chin.y);
-    point.addColorStop(0, `${pal.point.light}44`);
-    point.addColorStop(0.33, pal.point.light);
-    point.addColorStop(1, pal.point.dark);
-    ctx.fillStyle = point;
-    ctx.fill(mask);
+  if (pal.longhair) {
+    drawLonghairMarkings(ctx, project, pal);
+  } else {
+    if (pal.point) {
+      drawPointMask(ctx, project, pal);
+    } else if (pal.stripe) {
+      drawGingerMarkings(ctx, project, pal);
+    } else {
+      // 蓝灰短毛的前额拱起，两颊留暗，铜色眼睛在浓毛里仍有层次。
+      blendFur(ctx, project(-17, -30, 8), 44, 23, pal.furLight, 0.46);
+      blendFur(ctx, project(0, 11, 19), 12, 23, pal.furLight, 0.42);
+      for (const side of [-1, 1] as const) {
+        blendFur(ctx, project(side * 30, 2, 17), 26, 18, pal.furDark, 0.50);
+        blendFur(ctx, project(side * 52, 26, 11), 23, 14, pal.furLight, 0.31);
+      }
+    }
   }
-  if (pal.stripe) drawTabbyMarkings(ctx, project, pal.stripe);
-  if (pal.longhair) drawLonghairMarkings(ctx, project, pal);
+  drawFaceTexture(ctx, project, pal.longhair === true);
   ctx.restore();
 
   drawFace(ctx, project, pose, pal);
@@ -707,7 +757,7 @@ function drawLonghairChest(
   ctx.quadraticCurveTo(50, 20, 60, 29);
   ctx.quadraticCurveTo(49, 26, 48, 6);
   ctx.fill();
-  drawLonghairTexture(ctx, "ruff");
+  drawCoatTexture(ctx, "ruff");
   ctx.restore();
 }
 
@@ -729,7 +779,7 @@ function drawLonghairLeg(ctx: CanvasRenderingContext2D, leg: Foreleg, pal: Palet
   ctx.save();
   ctx.translate(0, -42);
   ctx.globalAlpha *= 0.70;
-  drawLonghairTexture(ctx, "ruff");
+  drawCoatTexture(ctx, "ruff");
   ctx.restore();
   const sheen = ctx.createLinearGradient(-8, -39, 4, 9);
   sheen.addColorStop(0, `${pal.furLight}00`);
@@ -760,6 +810,162 @@ interface CatPaint {
   palette: Palette;
 }
 
+function drawShorthairBodyCoat(
+  ctx: CanvasRenderingContext2D, body: Path2D, x: number, shoulder: number, pal: Palette,
+): void {
+  ctx.save();
+  ctx.clip(body);
+  ctx.translate(x, shoulder);
+  // 近处的胯骨接到沉在坐点上的后腿，亮面集中在弯曲的上缘。
+  const haunchX = pal.point ? 56 : pal.stripe ? 66 : 71;
+  const haunch = ctx.createRadialGradient(haunchX - 4, 62, 3, haunchX, 74, 41);
+  haunch.addColorStop(0, `${pal.furLight}70`);
+  haunch.addColorStop(0.58, `${pal.furLight}21`);
+  haunch.addColorStop(1, `${pal.furLight}00`);
+  ctx.fillStyle = haunch;
+  ctx.fillRect(15, 29, 84, 95);
+
+  if (pal.stripe) {
+    const pigment = ctx.createLinearGradient(15, 94, 73, 38);
+    pigment.addColorStop(0, `${pal.stripe}66`);
+    pigment.addColorStop(1, pal.stripe);
+    ctx.fillStyle = pigment;
+    ctx.beginPath();
+    ctx.moveTo(59, 13);
+    ctx.bezierCurveTo(45, 23, 36, 36, 32, 49);
+    ctx.bezierCurveTo(44, 36, 46, 28, 63, 23);
+    ctx.moveTo(70, 33);
+    ctx.bezierCurveTo(52, 37, 48, 51, 40, 60);
+    ctx.bezierCurveTo(53, 56, 56, 43, 77, 42);
+    ctx.moveTo(83, 50);
+    ctx.bezierCurveTo(69, 50, 64, 56, 58, 65);
+    ctx.quadraticCurveTo(55, 71, 48, 76);
+    ctx.bezierCurveTo(60, 73, 64, 61, 71, 59);
+    ctx.quadraticCurveTo(76, 57, 85, 59);
+    ctx.moveTo(85, 69);
+    ctx.bezierCurveTo(71, 67, 66, 79, 55, 84);
+    ctx.bezierCurveTo(67, 84, 72, 75, 84, 77);
+    ctx.moveTo(-62, 27);
+    ctx.quadraticCurveTo(-44, 31, -37, 47);
+    ctx.quadraticCurveTo(-47, 37, -64, 36);
+    ctx.moveTo(-65, 47);
+    ctx.quadraticCurveTo(-48, 45, -40, 60);
+    ctx.quadraticCurveTo(-52, 54, -66, 54);
+    ctx.fill();
+
+    const bib = ctx.createLinearGradient(-20, 0, 15, 68);
+    bib.addColorStop(0, pal.muzzle);
+    bib.addColorStop(0.6, pal.belly);
+    bib.addColorStop(1, pal.furLight);
+    ctx.fillStyle = bib;
+    ctx.beginPath();
+    ctx.moveTo(-39, -8);
+    ctx.bezierCurveTo(-43, 10, -36, 21, -34, 37);
+    ctx.quadraticCurveTo(-30, 34, -29, 31);
+    ctx.bezierCurveTo(-28, 49, -17, 56, -7, 62);
+    ctx.quadraticCurveTo(-9, 58, -8, 54);
+    ctx.quadraticCurveTo(-2, 62, 4, 65);
+    ctx.bezierCurveTo(5, 50, 25, 47, 29, 25);
+    ctx.quadraticCurveTo(30, 28, 31, 32);
+    ctx.bezierCurveTo(38, 13, 31, -1, 26, -8);
+    ctx.closePath();
+    ctx.fill();
+  } else if (pal.point) {
+    blendFur(ctx, { x: -8, y: 34 }, 39, 63, pal.belly, 0.68);
+  } else {
+    // 胸口一小撮银灰色颈毛，几处参差的毛尖留在深色胸前。
+    const locket = ctx.createLinearGradient(-13, 4, 6, 40);
+    locket.addColorStop(0, pal.furLight);
+    locket.addColorStop(0.5, pal.belly);
+    locket.addColorStop(1, pal.furLight);
+    ctx.fillStyle = locket;
+    ctx.beginPath();
+    ctx.moveTo(-25, 4);
+    ctx.bezierCurveTo(-19, 8, -12, 12, -6, 11);
+    ctx.quadraticCurveTo(-3, 12, 1, 9);
+    ctx.quadraticCurveTo(0, 13, 1, 15);
+    ctx.quadraticCurveTo(8, 14, 13, 9);
+    ctx.bezierCurveTo(10, 23, 0, 26, -3, 36);
+    ctx.quadraticCurveTo(-5, 34, -5, 30);
+    ctx.quadraticCurveTo(-9, 34, -9, 37);
+    ctx.bezierCurveTo(-12, 27, -19, 27, -22, 18);
+    ctx.quadraticCurveTo(-19, 19, -17, 18);
+    ctx.quadraticCurveTo(-22, 14, -25, 4);
+    ctx.fill();
+  }
+
+  ctx.translate(0, 48);
+  drawCoatTexture(ctx, "short-body");
+  ctx.restore();
+}
+
+function drawShorthairLeg(ctx: CanvasRenderingContext2D, leg: Foreleg, pal: Palette): void {
+  const { start, paw, angle, silhouette } = leg;
+  const forearm = ctx.createLinearGradient(start.x, start.y, paw.x, paw.y);
+  forearm.addColorStop(0.05, `${pal.fur}00`);
+  forearm.addColorStop(0.43, pal.fur);
+  if (pal.point) forearm.addColorStop(0.62, pal.furDark);
+  forearm.addColorStop(0.82, pal.point?.light ?? pal.fur);
+  forearm.addColorStop(1, pal.point?.dark ?? pal.furDark);
+  ctx.fillStyle = forearm;
+  ctx.fill(silhouette);
+  drawForelegRim(ctx, leg, pal.rimLight);
+
+  ctx.save();
+  ctx.clip(silhouette);
+  ctx.translate(paw.x, paw.y);
+  ctx.rotate(angle - Math.PI / 2);
+  if (pal.stripe) {
+    ctx.save();
+    ctx.scale(leg.side, 1);
+    ctx.fillStyle = `${pal.stripe}e0`;
+    ctx.beginPath();
+    ctx.moveTo(35, -57);
+    ctx.bezierCurveTo(19, -55, 10, -60, -8, -53);
+    ctx.bezierCurveTo(7, -54, 17, -48, 35, -50);
+    ctx.moveTo(33, -40);
+    ctx.bezierCurveTo(17, -44, 6, -45, -11, -35);
+    ctx.bezierCurveTo(7, -39, 17, -33, 33, -34);
+    ctx.fill();
+    const sock = ctx.createLinearGradient(-10, -21, 8, 11);
+    sock.addColorStop(0, pal.belly);
+    sock.addColorStop(0.68, pal.muzzle);
+    sock.addColorStop(1, pal.furLight);
+    ctx.fillStyle = sock;
+    ctx.beginPath();
+    ctx.moveTo(-32, -17);
+    ctx.bezierCurveTo(-19, -15, -12, -25, -3, -22);
+    ctx.quadraticCurveTo(2, -20, 3, -23);
+    ctx.bezierCurveTo(12, -25, 16, -31, 31, -28);
+    ctx.lineTo(31, 15);
+    ctx.lineTo(-32, 15);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else {
+    const pawLight = ctx.createRadialGradient(-3.8, -2, 0, -1, -4, 19);
+    const light = pal.point?.light ?? pal.furLight;
+    pawLight.addColorStop(0, `${light}55`);
+    pawLight.addColorStop(1, `${light}00`);
+    ctx.fillStyle = pawLight;
+    ctx.fillRect(-24, -24, 48, 40);
+  }
+  ctx.save();
+  ctx.translate(0, -35);
+  ctx.globalAlpha *= 0.64;
+  drawCoatTexture(ctx, "short-body");
+  ctx.restore();
+  ctx.strokeStyle = pal.stripe ? `${pal.furDark}81` : `${pal.lid}91`;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(-4.6, 8);
+  ctx.quadraticCurveTo(-3.8, 6, -4.6, 3.7);
+  ctx.moveTo(4, 7.8);
+  ctx.quadraticCurveTo(5.2, 5.7, 4.7, 3.8);
+  ctx.stroke();
+  ctx.restore();
+}
+
 export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette): CatPaint {
   const x = CAT.centerX + pose.trunk.x;
   const shoulder = CAT.shoulderY + pose.trunk.y * 0.82 + pose.breath;
@@ -768,9 +974,11 @@ export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette)
   const headY = CAT.headY + pose.headLean.y + pose.breath;
 
   const longhair = pal.longhair === true;
-  const body = (longhair ? longhairBody : bodyPath)(x, shoulder, bottom, pose.mouseReach * 8);
+  const lean = pose.mouseReach * 8;
+  const body = longhair ? longhairBody(x, shoulder, bottom, lean) : bodyPath(x, shoulder, bottom, lean, pal);
   const ruff = longhair ? longhairRuffPath(x - 6, shoulder) : undefined;
-  const legs: [Foreleg, Foreleg] = [foreleg(pose, -1, longhair), foreleg(pose, 1, longhair)];
+  const legs: [Foreleg, Foreleg] = [foreleg(pose, -1, pal), foreleg(pose, 1, pal)];
+  const drawTail = longhair ? drawLonghairTail : drawShorthairTail;
   drawTail(ctx, CAT.centerX + 4 + pose.trunk.x * 0.36, bottom - 3, pose, pal);
 
   // 躯干和前腿共用一层底色，肩部相交的边缘不会露出来。
@@ -792,41 +1000,12 @@ export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette)
   ctx.fillStyle = chest;
   ctx.fill(body);
 
-  if (pal.stripe) {
-    ctx.save();
-    ctx.clip(body);
-
-    const bib = new Path2D();
-    bib.moveTo(x - 35, shoulder - 4);
-    bib.bezierCurveTo(x - 38, shoulder + 21, x - 30, shoulder + 45, x - 12, shoulder + 56);
-    bib.bezierCurveTo(x - 1, shoulder + 63, x + 9, shoulder + 63, x + 13, shoulder + 70);
-    bib.bezierCurveTo(x + 37, shoulder + 54, x + 38, shoulder + 18, x + 29, shoulder - 4);
-    bib.closePath();
-    const bibFur = ctx.createLinearGradient(x - 18, shoulder + 9, x + 14, shoulder + 67);
-    bibFur.addColorStop(0, pal.muzzle);
-    bibFur.addColorStop(1, `${pal.belly}cf`);
-    ctx.fillStyle = bibFur;
-    ctx.fill(bib);
-
-    ctx.strokeStyle = pal.stripe;
-    ctx.globalAlpha *= 0.64;
-    ctx.lineWidth = 5.5;
-    for (let i = 0; i < 3; i += 1) {
-      const y = shoulder + 41 + i * 15;
-      ctx.beginPath();
-      ctx.moveTo(x + 83, y - 8);
-      ctx.quadraticCurveTo(x + 64, y + 2, x + 48 - i * 2, y + 6);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
   if (ruff) {
     ctx.save();
     ctx.clip(body);
     ctx.translate(x, shoulder + 48);
     ctx.globalAlpha *= 0.60;
-    drawLonghairTexture(ctx, "ruff");
+    drawCoatTexture(ctx, "ruff");
     ctx.restore();
     for (const leg of legs) {
       ctx.fillStyle = fur;
@@ -834,6 +1013,9 @@ export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette)
       drawLonghairLeg(ctx, leg, pal);
     }
     drawLonghairChest(ctx, ruff, x - 6, shoulder, pal);
+  } else {
+    drawShorthairBodyCoat(ctx, body, x, shoulder, pal);
+    for (const leg of legs) drawShorthairLeg(ctx, leg, pal);
   }
 
   // 让下巴阴影跨过肩和前腿，避免在躯干路径的边缘被切断。
@@ -857,47 +1039,11 @@ export function drawForepaws(
 ): void {
   // 只在键鼠可能遮住爪子的区域重绘前腿，沿用同一条路径和渐变。
   ctx.save();
-  // 键盘离屏图的顶边有抗锯齿像素，深灰色爪尖需要覆盖到边缘上方。
-  clipToDeskProps(ctx, cat.palette.longhair ? boardTop - 2 : boardTop, pose.mouse.y);
+  // 包含键盘离屏图顶边的抗锯齿像素，并在同一裁剪区域重画掌纹。
+  clipToDeskProps(ctx, boardTop - 2, pose.mouse.y);
   ctx.fillStyle = cat.fur;
   for (const leg of cat.legs) ctx.fill(leg.silhouette);
-  if (cat.palette.longhair) {
-    for (const leg of cat.legs) drawLonghairLeg(ctx, leg, cat.palette);
-    ctx.restore();
-    return;
-  }
+  const paintLeg = cat.palette.longhair ? drawLonghairLeg : drawShorthairLeg;
+  for (const leg of cat.legs) paintLeg(ctx, leg, cat.palette);
   ctx.restore();
-
-  const { point, stripe, muzzle, furLight, rimLight, whisker } = cat.palette;
-  for (const leg of cat.legs) {
-    const { paw, angle, start, silhouette } = leg;
-    ctx.save();
-    if (point) {
-      const color = ctx.createRadialGradient(paw.x, paw.y, 7, paw.x, paw.y, 43);
-      color.addColorStop(0, point.dark);
-      color.addColorStop(0.46, point.light);
-      color.addColorStop(1, `${point.light}00`);
-      ctx.fillStyle = color;
-      ctx.fill(silhouette);
-    } else {
-      const reflectedLight = ctx.createLinearGradient(start.x, start.y, paw.x, paw.y);
-      reflectedLight.addColorStop(stripe ? 0.77 : 0.35, `${stripe ? muzzle : furLight}00`);
-      reflectedLight.addColorStop(1, stripe ? muzzle : `${furLight}4f`);
-      ctx.fillStyle = reflectedLight;
-      ctx.fill(silhouette);
-    }
-    drawForelegRim(ctx, leg, rimLight);
-    ctx.translate(paw.x, paw.y);
-    ctx.rotate(angle - Math.PI / 2);
-    ctx.strokeStyle = whisker;
-    ctx.lineWidth = 1.05;
-    ctx.globalAlpha = clamp((paw.y - start.y) / 90, 0.12, 0.36);
-    ctx.beginPath();
-    for (const offset of [-4.3, 3.9]) {
-      ctx.moveTo(offset, 6);
-      ctx.quadraticCurveTo(offset + 0.5, 3.6, offset, 2);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
 }
