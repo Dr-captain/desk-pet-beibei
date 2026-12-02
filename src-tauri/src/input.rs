@@ -14,8 +14,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::{daily_key_count::DailyKeyCount, settings::Settings};
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-use crate::{keyboard_sound::KeyboardSound, settings::Settings};
+use crate::keyboard_sound::KeyboardSound;
 
 /// 采样周期。比一帧略短，保证 60fps 时每一帧都能拿到新数据。
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(8);
@@ -124,6 +125,8 @@ struct Inner {
     held_keys_after_privacy: u128,
     held_buttons_after_privacy: u8,
     previous_sample: Sample,
+    daily_key_count: DailyKeyCount,
+    collect_key_count: bool,
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     keyboard_sound: Option<KeyboardSound>,
     #[cfg(target_os = "macos")]
@@ -166,6 +169,9 @@ impl Inner {
         }
         if pressed_keys > 0 {
             self.typing_until = Some(Instant::now() + TYPING_HOLD);
+            if self.collect_key_count {
+                self.daily_key_count.record(pressed_keys);
+            }
         }
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
@@ -412,6 +418,50 @@ mod system_privacy_tests {
     use super::*;
 
     #[test]
+    fn daily_count_uses_new_keyboard_presses_only() {
+        let mut inner = Inner {
+            collect_key_count: true,
+            ..Inner::default()
+        };
+        let idle = Sample {
+            #[cfg(target_os = "macos")]
+            keyboard_granted: true,
+            #[cfg(target_os = "windows")]
+            cursor_available: true,
+            ..Sample::default()
+        };
+        inner.publish_sample(idle, 0);
+        let typing = Sample {
+            key_bits: 3,
+            button_bits: 1,
+            ..idle
+        };
+        inner.publish_sample(typing, 1);
+        inner.publish_sample(typing, 2);
+        assert_eq!(inner.daily_key_count.today(), 2);
+
+        inner.publish_sample(
+            Sample {
+                system_privacy: true,
+                ..typing
+            },
+            3,
+        );
+        inner.publish_sample(typing, 4);
+        assert_eq!(inner.daily_key_count.today(), 2);
+
+        inner.publish_sample(idle, 5);
+        inner.collect_key_count = false;
+        inner.publish_sample(typing, 6);
+        assert_eq!(inner.daily_key_count.today(), 2);
+        inner.collect_key_count = true;
+        inner.publish_sample(typing, 7);
+        inner.publish_sample(idle, 8);
+        inner.publish_sample(typing, 9);
+        assert_eq!(inner.daily_key_count.today(), 4);
+    }
+
+    #[test]
     fn protection_clears_queue_and_masks_held_input_until_release() {
         let mut inner = Inner {
             keys: vec!["KeyA"],
@@ -511,17 +561,20 @@ pub struct InputMonitor {
 }
 
 impl InputMonitor {
-    pub fn start(_app: &tauri::AppHandle) -> Self {
-        let inner = Arc::new(Mutex::new(Inner::default()));
+    pub fn start(app: &tauri::AppHandle, daily_key_count: DailyKeyCount, settings: &Settings) -> Self {
+        let inner = Arc::new(Mutex::new(Inner {
+            daily_key_count,
+            collect_key_count: !settings.paused && !settings.privacy_mode,
+            ..Inner::default()
+        }));
         let stop = Arc::new(AtomicBool::new(false));
         let started = Instant::now();
 
         let worker_inner = Arc::clone(&inner);
         let worker_stop = Arc::clone(&stop);
-        #[cfg(target_os = "macos")]
-        let app = _app.clone();
         #[cfg(target_os = "windows")]
-        let mut pointer_driver = crate::pointer_passthrough::windows::Driver::new(_app);
+        let mut pointer_driver = crate::pointer_passthrough::windows::Driver::new(app);
+        let app = app.clone();
 
         let handle = thread::Builder::new()
             .name("input-sampler".into())
@@ -530,14 +583,19 @@ impl InputMonitor {
                 platform::run(app, worker_inner, worker_stop, started);
                 #[cfg(not(target_os = "macos"))]
                 {
+                    use crate::daily_key_count;
+
                     let mut sampler = platform::Sampler::default();
+                    let mut next_save = started + daily_key_count::SAVE_INTERVAL;
 
                     while !worker_stop.load(Ordering::Relaxed) {
                         let sample = sampler.poll();
                         let now_ms = started.elapsed().as_millis() as u64;
 
                         if let Ok(mut guard) = worker_inner.lock() {
-                            guard.publish_sample(sample, now_ms);
+                            if !worker_stop.load(Ordering::Relaxed) {
+                                guard.publish_sample(sample, now_ms);
+                            }
                         }
                         #[cfg(target_os = "windows")]
                         pointer_driver.sample(
@@ -545,6 +603,7 @@ impl InputMonitor {
                             sample.cursor_available,
                             sample.button_bits != 0,
                         );
+                        daily_key_count::save_if_due(&app, &mut next_save);
                         thread::sleep(SAMPLE_INTERVAL);
                     }
                 }
@@ -614,13 +673,21 @@ impl InputMonitor {
         }
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    pub(crate) fn update_keyboard_sound(&self, settings: &Settings) {
+    pub(crate) fn update_settings(&self, settings: &Settings) {
         if let Ok(mut inner) = self.inner.lock() {
+            inner.collect_key_count = !settings.paused && !settings.privacy_mode;
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             if let Some(sound) = &mut inner.keyboard_sound {
                 sound.update_settings(settings);
             }
         }
+    }
+
+    pub(crate) fn daily_key_count(&self) -> Result<DailyKeyCount, String> {
+        self.inner
+            .lock()
+            .map(|inner| inner.daily_key_count)
+            .map_err(|error| error.to_string())
     }
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -687,6 +754,7 @@ mod platform {
     use std::thread;
     use std::time::{Duration, Instant};
     use tauri::Manager;
+    use crate::daily_key_count;
 
     const PERMISSION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
     const SAMPLE_TIMEOUT: Duration = Duration::from_millis(48);
@@ -726,6 +794,7 @@ mod platform {
         let pending = Arc::new(AtomicBool::new(false));
         let mut scheduled_at = started;
         let mut next_permission_check = started;
+        let mut next_save = started + daily_key_count::SAVE_INTERVAL;
         let mut keyboard_granted = false;
         let window = app.get_webview_window("pet");
         while !stopped.load(Ordering::Relaxed) {
@@ -778,6 +847,7 @@ mod platform {
                     }
                 }
             }
+            daily_key_count::save_if_due(&app, &mut next_save);
             thread::sleep(SAMPLE_INTERVAL);
         }
     }

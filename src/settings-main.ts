@@ -89,6 +89,56 @@ if (openInputMonitoring) {
   window.addEventListener("focus", () => void refreshInputMonitoring("window-focus"));
 }
 
+const stopKeyCount = ipc && statusIcon ? watchTodayKeyCount(ipc) : undefined;
+
+function watchTodayKeyCount(host: NonNullable<typeof ipc>): () => void {
+  let inFlight = false;
+  let available: boolean | undefined;
+  let nextRequestId = 0;
+  let disposed = false;
+  const refresh = async (): Promise<void> => {
+    if (disposed || document.hidden || inFlight) return;
+    inFlight = true;
+    const requestId = ++nextRequestId;
+    const started = performance.now();
+    if (requestId === 1) logInteraction("daily-key-count-read-started", { source: "settings", requestId });
+    try {
+      const count = await host.invoke<number>("pet_today_key_count");
+      if (disposed) return;
+      panel.setTodayKeyCount(count);
+      if (available !== true) {
+        logInteraction("daily-key-count-read-finished", {
+          source: "settings", requestId, result: available === false ? "recovered" : "ready",
+          elapsedMs: Math.round(performance.now() - started),
+        });
+      }
+      available = true;
+    } catch (error) {
+      if (disposed) return;
+      panel.setTodayKeyCount(null);
+      if (available !== false) {
+        logInteraction("daily-key-count-read-finished", {
+          source: "settings", requestId, result: "failed",
+          elapsedMs: Math.round(performance.now() - started),
+          error: error instanceof Error ? error.message : String(error),
+        }, "warn");
+      }
+      available = false;
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  void refresh();
+  const timer = window.setInterval(refresh, 2_000);
+  document.addEventListener("visibilitychange", refresh);
+  return () => {
+    disposed = true;
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", refresh);
+  };
+}
+
 const stopSync = onRemoteSettings((next) => {
   saved = next;
   if (!saving) panel.update(saved);
@@ -155,5 +205,6 @@ async function flushSettings(): Promise<void> {
 }
 
 window.addEventListener("beforeunload", () => {
+  stopKeyCount?.();
   stopSync();
 });

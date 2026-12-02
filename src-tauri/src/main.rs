@@ -9,6 +9,7 @@
 // 采样全局键鼠以驱动按键音效，并把输入快照交给前端。
 
 mod bundle_assets;
+mod daily_key_count;
 mod desktop_menu;
 mod drag;
 mod input;
@@ -34,6 +35,7 @@ use tauri::{Manager, State, WebviewWindow};
 struct AppState {
     settings: Mutex<Settings>,
     monitor: InputMonitor,
+    daily_key_storage: Mutex<daily_key_count::Storage>,
     #[cfg(target_os = "macos")]
     cursor_tracker: Mutex<macos_cursor::CursorTracker>,
     visual_log: Mutex<()>,
@@ -181,8 +183,17 @@ fn update_settings(app: &tauri::AppHandle, mut next: Settings) -> Result<Setting
         drag::cancel(&window, &state, "click-through");
     }
     *state.settings.lock().map_err(|error| error.to_string())? = next.clone();
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    state.monitor.update_keyboard_sound(&next);
+    state.monitor.update_settings(&next);
+    if next.paused != previous.paused || next.privacy_mode != previous.privacy_mode {
+        interaction_log::log(
+            app,
+            "daily-key-count-policy-changed",
+            json!({
+                "source": "settings", "paused": next.paused, "privacyMode": next.privacy_mode,
+                "result": if next.paused || next.privacy_mode { "paused" } else { "enabled" },
+            }),
+        );
+    }
     Ok(next)
 }
 
@@ -211,6 +222,11 @@ fn pet_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
+fn pet_today_key_count(state: State<'_, AppState>) -> Result<u64, String> {
+    state.monitor.daily_key_count().map(|count| count.today())
+}
+
+#[tauri::command]
 fn pet_open_settings(app: tauri::AppHandle) -> Result<(), String> {
     desktop_menu::open_settings(&app, "webview")
 }
@@ -219,6 +235,7 @@ fn pet_open_settings(app: tauri::AppHandle) -> Result<(), String> {
 fn pet_stop(state: State<'_, AppState>, window: WebviewWindow) {
     drag::cancel(&window, &state, "window-unloaded");
     state.monitor.stop();
+    daily_key_count::flush(window.app_handle(), "window-unloaded");
     interaction_log::log(
         window.app_handle(),
         "input-monitor-stop-requested",
@@ -252,20 +269,30 @@ fn main() {
     builder
         .setup(move |app| {
             let loaded = Settings::load();
+            let count_load_started = Instant::now();
+            let (daily_key_storage, count_load) = daily_key_count::Storage::load(app.handle());
+            let daily_key_count = daily_key_storage.initial_count();
+            let count_load_elapsed = count_load_started.elapsed();
             app.manage(Mutex::new(pointer_passthrough::Routing::default()));
             let started = Instant::now();
-            let monitor = InputMonitor::start(app.handle());
+            let monitor = InputMonitor::start(app.handle(), daily_key_count, &loaded);
             let running = monitor.is_running();
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             let wheel_input = monitor.wheel_input();
             app.manage(AppState {
                 settings: Mutex::new(loaded.clone()),
                 monitor,
+                daily_key_storage: Mutex::new(daily_key_storage),
                 #[cfg(target_os = "macos")]
                 cursor_tracker: Mutex::new(macos_cursor::CursorTracker::default()),
                 visual_log: Mutex::new(()),
                 drag: Mutex::new(None),
             });
+            interaction_log::log(app.handle(), "daily-key-count-load-finished", json!({
+                "source": "startup", "result": count_load.as_ref().copied().unwrap_or("failed"),
+                "error": count_load.err(), "elapsedMs": count_load_elapsed.as_millis(),
+                "paused": loaded.paused, "privacyMode": loaded.privacy_mode,
+            }));
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             app.state::<AppState>()
                 .monitor
@@ -321,6 +348,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             pet_poll,
             pet_settings,
+            pet_today_key_count,
             pet_update_settings,
             pet_open_settings,
             pointer_passthrough::pet_update_hit_regions,
@@ -338,6 +366,7 @@ fn main() {
         .run(|_app, _event| {
             if matches!(_event, tauri::RunEvent::Exit) {
                 _app.state::<AppState>().monitor.stop();
+                daily_key_count::flush(_app, "exit");
                 #[cfg(any(target_os = "macos", target_os = "windows"))]
                 wheel::shutdown(_app);
             }

@@ -18,6 +18,7 @@ export interface SettingsPanel {
   update(settings: Settings): void;
   setSaveError(failed: boolean): void;
   setInputMonitoringStatus(status: InputMonitoringStatus): void;
+  setTodayKeyCount(count: number | null): void;
 }
 
 type Applier = (settings: Settings) => void;
@@ -244,11 +245,20 @@ export function mountSettingsPanel(
   layoutRow.append(layoutLabel, layoutSelect);
   appliers.push((settings) => { layoutSelect.value = settings.layout; });
 
+  const countRow = el("div", "settings-row");
+  const countLabel = el("span");
+  countLabel.textContent = "今日敲键次数";
+  const countValue = el("span", "size-value");
+  countValue.textContent = "—";
+  countRow.append(countLabel, countValue);
+  const countFormat = new Intl.NumberFormat("zh-CN");
+
   const keyboard = section(
     "settings-keyboard", "键鼠", layoutRow,
     makeToggle("key-labels", "键帽印字", "在桌宠的键盘上显示键名", (s) => s.showKeyLabels, (v) => ({ showKeyLabels: v })),
     makeToggle("key-bubbles", "输入提示", "显示键名、鼠标按键和滚动方向", (s) => s.showKeyBubbles, (v) => ({ showKeyBubbles: v })),
     ...(statusIcon ? [
+      countRow,
       makeToggle(
         "keyboard-sound",
         "机械键盘音效",
@@ -294,6 +304,10 @@ export function mountSettingsPanel(
     setInputMonitoringStatus(status: InputMonitoringStatus): void {
       const hint = INPUT_MONITORING_HINTS[status];
       if (monitoringStatus.textContent !== hint) monitoringStatus.textContent = hint;
+    },
+    setTodayKeyCount(count: number | null): void {
+      const value = count === null ? "—" : countFormat.format(count);
+      if (countValue.textContent !== value) countValue.textContent = value;
     },
   };
 }

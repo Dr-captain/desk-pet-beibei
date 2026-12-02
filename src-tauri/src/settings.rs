@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// 和前端 `src/settings/types.ts` 里的 Settings 一一对应。
 /// 字段名用 camelCase 直通，避免两边各写一遍转换。
@@ -92,17 +92,21 @@ impl Settings {
 
     pub fn save(&self) -> Result<(), String> {
         let path = config_path().ok_or("Settings directory is unavailable")?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        let raw = serde_json::to_string_pretty(self).map_err(|error| error.to_string())?;
-        let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
-        let result = fs::write(&temporary, raw).and_then(|_| fs::rename(&temporary, path));
-        if result.is_err() {
-            let _ = fs::remove_file(temporary);
-        }
-        result.map_err(|error| error.to_string())
+        write_json(&path, self)
     }
+}
+
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let raw = serde_json::to_string_pretty(value).map_err(|error| error.to_string())?;
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    let result = fs::write(&temporary, raw).and_then(|_| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result.map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
