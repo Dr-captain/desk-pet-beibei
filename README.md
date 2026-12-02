@@ -25,16 +25,21 @@ Desk Pet 是一款支持 macOS 和 Windows 的桌宠。你敲键盘时，它会�
 
 </details>
 
-## 使用
+## 安装与使用
 
-| 系统 | 安装包 | 首次使用 |
-| --- | --- | --- |
-| macOS 12 及以上（Apple 芯片、Intel） | 通用 `.dmg` | 在「隐私与安全性 → 输入监控」中允许 Desk Pet 读取键鼠状态。macOS 12 从「系统偏好设置 → 安全性与隐私 → 隐私」进入。 |
-| Windows 10 / 11（x64） | `-setup.exe` | 运行安装包。系统缺少 WebView2 时，安装程序会尝试联网安装。 |
+### Windows 10 / 11（x64）
 
-右键桌宠，再选「设置…」。也可以通过 macOS 菜单栏或 Windows 任务栏通知区域中的桌宠图标进入设置。Windows 可能把图标放在通知区域的上箭头菜单里。
+1. 登录 GitHub，打开最近一次成功的 **Windows x64** 构建，在 **Artifacts** 中下载 `desk-pet-windows-x64`。 [Windows x64 构建记录](https://github.com/poto-aa/desk-pet/actions/workflows/windows.yml)
+2. 解压下载的 ZIP，运行里面的 `-setup.exe`。如果电脑缺少 WebView2，安装程序会尝试联网安装。 [Tauri 的 WebView2 安装说明](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options)
+3. 启动 Desk Pet 后，右键桌宠或任务栏通知区域的桌宠图标，选择「设置…」。图标可能折叠在通知区域的上箭头菜单里。
 
-隐藏状态图标后，仍可右键桌宠打开设置。启用点击穿透需要显示状态图标。
+在「设置 → 桌面」可关闭「显示通知区域图标」。隐藏图标时会同时关闭点击穿透，可右键桌宠重新打开设置。
+
+### macOS 12 及以上（Apple 芯片、Intel）
+
+打开通用 `.dmg` 并安装 Desk Pet。首次运行时，在「隐私与安全性 → 输入监控」中授权。macOS 12 从「系统偏好设置 → 安全性与隐私 → 隐私」进入。
+
+右键桌宠或点击菜单栏图标可打开设置。隐藏菜单栏图标时会同时关闭点击穿透。
 
 ## 本地开发
 
@@ -69,6 +74,8 @@ npm run build
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
+#### macOS 通用安装包
+
 生成通用 DMG 前，先安装两个 Rust 目标，然后运行 Tauri 构建。
 
 ```bash
@@ -78,14 +85,16 @@ cargo tauri build --target universal-apple-darwin
 
 DMG 位于 `src-tauri/target/universal-apple-darwin/release/bundle/dmg/`。
 
-在 Windows 上生成 x64 安装包。
+#### Windows x64 安装包
+
+在 Windows 上准备好桌面开发环境后，运行以下命令。
 
 ```powershell
 rustup target add x86_64-pc-windows-msvc
 cargo tauri build --target x86_64-pc-windows-msvc -- --locked
 ```
 
-`-setup.exe` 位于 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`。GitHub Actions 的 **Windows x64** 工作流也会构建安装包，并上传到当次运行的 `desk-pet-windows-x64` 构建产物。 [Tauri Windows 安装包文档](https://v2.tauri.app/distribute/windows-installer/)
+`-setup.exe` 位于 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`。该流程生成未签名的、按当前用户安装的 NSIS 安装包。 [Tauri Windows 安装包文档](https://v2.tauri.app/distribute/windows-installer/)
 
 ## 代码结构
 
