@@ -1,6 +1,6 @@
 import { clamp, lerp } from "../core/mathx";
 import { DOMI_HEAD_TILT, headFrame } from "../render/head-frame";
-import { CAT, PENGUIN } from "../scene/layout";
+import { CAT, DOG, PENGUIN, rigForBreed } from "../scene/layout";
 import type { Pt } from "../scene/layout";
 import type { BreedId } from "../settings/types";
 import type { Pose } from "./types";
@@ -14,7 +14,7 @@ export interface HitEllipse extends Pt {
 // 顺着弯曲方向把尾巴分成几个斜椭圆，在尾梢内侧保留空隙。
 // 坐标相对尾根，slope 表示从椭圆左端到右端的纵向倾斜。
 type TailOval = [x: number, y: number, rx: number, ry: number, slope: number];
-const SHORT_TAILS: Record<Exclude<BreedId, "silver" | "penguin">, TailOval[]> = {
+const SHORT_TAILS: Record<Exclude<BreedId, "silver" | "penguin" | "hambao">, TailOval[]> = {
   charcoal: [
     [88, -11, 39, 15, -0.13], [123, -24, 24, 14, -0.65],
     [138, -48, 15, 26, -0.24], [120, -66, 22, 10, -0.4],
@@ -39,8 +39,7 @@ const SHORT_TAILS: Record<Exclude<BreedId, "silver" | "penguin">, TailOval[]> = 
  * 用几个椭圆比逐路径命中测试便宜得多，也不会因为路径细分变化而失效。
  */
 export function hitShapes(pose: Pose, breed: BreedId): HitEllipse[] {
-  const penguin = breed === "penguin";
-  const rig = penguin ? PENGUIN : CAT;
+  const rig = rigForBreed(breed);
   const headX = rig.headX + pose.headLean.x + pose.turn * 1.35;
   const headY = rig.headY + pose.headLean.y + pose.breath;
 
@@ -57,7 +56,25 @@ export function hitShapes(pose: Pose, breed: BreedId): HitEllipse[] {
     };
   };
   const bodyX = rig.centerX + pose.trunk.x;
-  if (penguin) {
+  if (breed === "hambao") {
+    const shoulder = DOG.shoulderY + pose.trunk.y * 0.80 + pose.breath;
+    const seat = DOG.hipY + 10 + pose.trunk.y * 0.25;
+    const tailMid = seat - 9 + pose.tail * 0.52;
+    const tailTip = seat - 30 + pose.tailTip * 0.78;
+    const tailSlope = (tailTip - tailMid) / 41;
+    return [
+      headOval(0, -4, 53, 59), headOval(0, 34, 27, 24, 42),
+      headOval(-61, -32, 21, 24), headOval(61, -30, 21, 24),
+      { x: bodyX - 6, y: shoulder + 15, rx: 49, ry: 51 },
+      { x: bodyX + 25, y: seat - 32, rx: 49, ry: 37 },
+      // 伸向鼠标时左前腿离开腹部，露出这侧的腹线。
+      { x: bodyX - 24, y: seat - 44, rx: 26, ry: 34, slope: 0.26 },
+      { x: bodyX + 12, y: (shoulder + seat) / 2 - 3, rx: 62, ry: 54, slope: 0.23 },
+      { x: bodyX + 80, y: (seat - 12 + tailMid) / 2, rx: 31, ry: 10 },
+      { x: bodyX + 123, y: tailMid + 19 * tailSlope, rx: 23, ry: 6, slope: tailSlope },
+    ];
+  }
+  if (breed === "penguin") {
     const shoulder = PENGUIN.shoulderY + pose.trunk.y * 0.8 + pose.breath;
     const feet = PENGUIN.feetY + pose.trunk.y * 0.18;
     return [

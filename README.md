@@ -11,13 +11,15 @@ Desk Pet 是一款支持 macOS 和 Windows 的桌宠。你敲键盘时，它会�
 
 ## 功能
 
-- 五只可切换的桌宠，包括 Domi、炭灰猫、奶油重点色猫、橘色虎斑和小企鹅。
+- 六只可切换的桌宠，包括小狗汉堡、Domi、炭灰猫、奶油重点色猫、橘色虎斑和小企鹅。
 - 跟随键鼠的实时动作，支持鼠标点击、上下滚轮、眨眼、呼吸、伸爪和闲置睡眠。
 - 可拖动的透明置顶窗口，带大小调节、点击穿透和状态图标开关。
 - 可切换 ANSI 或德语 QWERTZ 键盘布局，还可设置键帽印字、输入提示、隐私模式和减少动效。
 
 <details>
 <summary>查看其他角色和设置界面</summary>
+
+![Q 版汉堡坐在键盘前](preview/hambao.png)
 
 ![炭灰猫、奶油重点色猫、橘色虎斑和小企鹅](preview/companions.png)
 
@@ -142,7 +144,7 @@ cargo tauri build --target x86_64-pc-windows-msvc -- --locked
 
 ### 新增角色
 
-在 `src/settings/types.ts` 注册角色，在 `src/render/` 添加外观，并在 `src/ui/settings-panel.ts` 注册头像。猫共用姿态逻辑和绘制框架，小企鹅使用单独的绘制模块。
+在 `src/settings/types.ts` 注册角色，在 `src/render/` 添加外观，并在 `src/ui/settings-panel.ts` 注册头像。猫、汉堡和小企鹅使用各自的绘制模块，共用键鼠输入和姿态引擎。
 
 ## 许可证
 

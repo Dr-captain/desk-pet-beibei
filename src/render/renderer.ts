@@ -1,7 +1,8 @@
 import type { Pose } from "../pet/types";
 import type { Settings } from "../settings/types";
-import { BASE_SCALE, CAT, KEYBOARD, MOUSE_CENTER, PENGUIN, SIT, STAGE } from "../scene/layout";
+import { BASE_SCALE, KEYBOARD, MOUSE_CENTER, rigForBreed, SIT, STAGE } from "../scene/layout";
 import { drawCat, drawForepaws } from "./cat";
+import { drawHambao, drawHambaoPaws } from "./hambao";
 import { hasCoatTextures } from "./coat-texture";
 import { CHARACTER_ARTWORK_VERSION, logVisual } from "./diagnostics";
 import {
@@ -17,6 +18,12 @@ import { drawPenguin, drawPenguinFlippers, hasDownTexture } from "./penguin";
 
 /** DPR 封顶。3x 屏上再往上加只会让每帧多算一倍像素，看不出区别。 */
 const MAX_DPR = 2.5;
+
+function drawCharacter(ctx: CanvasRenderingContext2D, pose: Pose, breed: Settings["breed"]) {
+  if (breed === "hambao") return { kind: "dog" as const, paws: drawHambao(ctx, pose) };
+  if (breed === "penguin") return { kind: "penguin" as const, flippers: drawPenguin(ctx, pose) };
+  return { kind: "cat" as const, coat: drawCat(ctx, pose, PALETTES[breed]) };
+}
 
 export class Renderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -83,26 +90,28 @@ export class Renderer {
     ctx.lineCap = "round";
 
     const penguin = settings.breed === "penguin";
+    const rig = rigForBreed(settings.breed);
     const textureCacheHit = appearanceChanged &&
       (penguin ? hasDownTexture() : hasCoatTextures(settings.breed === "silver"));
-    drawSoftShadow(ctx, CAT.centerX + pose.trunk.x * 0.7, penguin ? 332 : 347, 92, 16, 0.21);
+    const shadowY = settings.breed === "hambao" ? 339 : penguin ? 332 : 347;
+    drawSoftShadow(ctx, rig.centerX + pose.trunk.x * 0.7, shadowY, 92, 16, 0.21);
     drawSoftShadow(ctx, KEYBOARD.x + KEYBOARD.width / 2, 415, 146, 12, 0.18);
 
-    const pet = settings.breed === "penguin"
-      ? { kind: "penguin" as const, flippers: drawPenguin(ctx, pose) }
-      : { kind: "cat" as const, coat: drawCat(ctx, pose, PALETTES[settings.breed]) };
+    const pet = drawCharacter(ctx, pose, settings.breed);
 
     // 键鼠叠在身体上，再画搭在键鼠上的爪子。
     this.keyboard.draw(ctx, settings, dpr, scale, pose.pressed, pose.flashes, now);
     drawMouseDevice(ctx, pose, settings.reducedMotion);
     if (pet.kind === "penguin") {
       drawPenguinFlippers(ctx, pet.flippers, KEYBOARD_TOP, pose);
+    } else if (pet.kind === "dog") {
+      drawHambaoPaws(ctx, pet.paws, KEYBOARD_TOP, pose);
     } else {
       drawForepaws(ctx, pet.coat, KEYBOARD_TOP, pose);
     }
 
     drawCapsBadge(ctx, pose);
-    drawSleepMarks(ctx, pose, now, penguin ? PENGUIN : CAT);
+    drawSleepMarks(ctx, pose, now, rig);
     drawBubbles(ctx, pose, settings, now);
 
     ctx.restore();

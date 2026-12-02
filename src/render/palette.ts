@@ -22,7 +22,7 @@ export interface Palette {
   longhair?: boolean;
 }
 
-export const PALETTES: Record<Exclude<BreedId, "penguin">, Palette> = {
+export const PALETTES: Record<Exclude<BreedId, "penguin" | "hambao">, Palette> = {
   charcoal: {
     furLight: "#70798a",
     fur: "#434958",

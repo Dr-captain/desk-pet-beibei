@@ -3,7 +3,7 @@ import { hitShapes, type HitEllipse } from "../pet/hit";
 import type { Pose } from "../pet/types";
 import { logInteraction } from "../render/diagnostics";
 import { keyboardHitSpan } from "../render/keyboard";
-import { BASE_SCALE, CAT, MOUSE_DEVICE, PENGUIN, STAGE, scaleAbout, unscaleAbout, type Rect } from "../scene/layout";
+import { BASE_SCALE, MOUSE_DEVICE, STAGE, rigForBreed, scaleAbout, unscaleAbout, type Rect } from "../scene/layout";
 import type { Settings } from "../settings/types";
 import type { TauriInternals } from "./bridge";
 
@@ -21,20 +21,26 @@ interface Span {
 /** Includes the paws and props, while keeping shadows and transient toasts click-through. */
 function artworkShapes(pose: Pose, breed: Settings["breed"]): HitEllipse[] {
   const shapes = hitShapes(pose, breed);
-  const penguin = breed === "penguin";
-  const rig = penguin ? PENGUIN : CAT;
-  const limbWidth = breed === "cream" ? 20 : 25;
+  const rig = rigForBreed(breed);
+  const dog = breed === "hambao";
+  const limbWidth = dog ? 15 : breed === "cream" ? 20 : 25;
+  const pawWidth = dog || breed === "penguin" ? 12 : 16;
   for (const side of [-1, 1]) {
     const mount = side < 0 ? rig.mountLeft : rig.mountRight;
     const tip = side < 0 ? pose.left : pose.right;
     const rootX = mount.x + pose.trunk.x * 0.9;
-    const rootY = mount.y + pose.trunk.y * 0.76 + pose.breath;
-    const segments = Math.max(1, Math.ceil(Math.hypot(tip.x - rootX, tip.y - rootY) / 17));
+    const rootY = mount.y + pose.trunk.y * (dog ? 0.75 : 0.76) + pose.breath;
+    const dx = tip.x - rootX;
+    const dy = tip.y - rootY;
+    const length = Math.hypot(dx, dy);
+    const segments = Math.max(1, Math.ceil(length / (dog ? 14 : 17)));
     for (let i = 0; i <= segments; i += 1) {
       const t = i / segments;
-      const radius = lerp(limbWidth, penguin ? 12 : 16, t);
+      const radius = lerp(limbWidth, pawWidth, t);
+      // 汉堡伸爪时肘部仍向侧面弯，尤其是伸到鼠标上的左前腿。
+      const bend = dog && length > 0 ? side * 5 * 4 * t * (1 - t) / length : 0;
       shapes.push({
-        x: lerp(rootX, tip.x, t), y: lerp(rootY, tip.y, t), rx: radius, ry: radius,
+        x: lerp(rootX, tip.x, t) + dy * bend, y: lerp(rootY, tip.y, t) - dx * bend, rx: radius, ry: radius,
       });
     }
   }

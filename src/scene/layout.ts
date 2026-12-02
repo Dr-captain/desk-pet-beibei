@@ -5,6 +5,8 @@
  * 缩放通过 ctx.scale 完成——这样矢量在任何 DPI 下都清晰，且不需要重排布局。
  */
 
+import type { BreedId } from "../settings/types";
+
 export interface Pt {
   x: number;
   y: number;
@@ -80,6 +82,26 @@ export const PENGUIN = {
   mountLeft: { x: 178, y: 230 },
   mountRight: { x: 274, y: 230 },
 } as const;
+
+/** 汉堡坐得高，前腿从收窄的肩线向下伸到键盘。 */
+export const DOG = {
+  centerX: 228,
+  headX: 219,
+  headY: 168,
+  shoulderY: 222,
+  hipY: 325,
+  mountLeft: { x: 194, y: 230 },
+  mountRight: { x: 262, y: 232 },
+  restLeft: { x: 192, y: 333 },
+  restRight: { x: 265, y: 333 },
+  pawReadyLift: 28,
+} as const;
+
+export function rigForBreed(breed: BreedId) {
+  if (breed === "penguin") return PENGUIN;
+  if (breed === "hambao") return DOG;
+  return CAT;
+}
 
 const BOARD_FOCAL = 520;
 const BOARD_TOP_Y = 336;

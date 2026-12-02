@@ -7,10 +7,11 @@ import customPetPrompt from "./custom-pet-prompt.txt?raw";
 import charcoal from "./portraits/charcoal.webp";
 import cream from "./portraits/cream.webp";
 import ginger from "./portraits/ginger.webp";
+import hambao from "./portraits/hambao.webp";
 import penguin from "./portraits/penguin.webp";
 import silver from "./portraits/silver.webp";
 
-const PORTRAITS: Record<BreedId, string> = { charcoal, cream, ginger, silver, penguin };
+const PORTRAITS: Record<BreedId, string> = { charcoal, cream, ginger, silver, penguin, hambao };
 
 export interface SettingsPanel {
   /** 外部改动（比如另一个窗口改了）时刷新控件，不触发回调。 */

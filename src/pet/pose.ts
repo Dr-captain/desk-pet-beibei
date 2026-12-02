@@ -2,7 +2,7 @@ import { bell, clamp, distance, lerp, smoothstep, softLimit } from "../core/math
 import { expAlpha, expApproach } from "../core/smoothing";
 import { SPRING_CRISP, SPRING_SOFT, integrateSpring } from "../core/spring";
 import { logVisual } from "../render/diagnostics";
-import { CAT, MOUSE_CENTER, PENGUIN } from "../scene/layout";
+import { CAT, MOUSE_CENTER, rigForBreed } from "../scene/layout";
 import { isKeyboardCode, pawTargetFor } from "../scene/keymap";
 import type { Settings } from "../settings/types";
 import { isOnPet } from "./hit";
@@ -81,6 +81,7 @@ export class PoseEngine {
   private nextWheelDelayLogAt = 0;
   private nextMotionId = 0;
   private sleepMotion: MotionSpan | null = null;
+  private greeting: MotionSpan | null = null;
 
   private nextBlinkAt = BLINK_GAPS[0];
   private blinkIndex = 1;
@@ -137,7 +138,7 @@ export class PoseEngine {
     }
     if (previous.breed === settings.breed) return;
 
-    const rigChanged = (previous.breed === "penguin") !== (settings.breed === "penguin");
+    const rigChanged = rigForBreed(previous.breed) !== this.rig;
     logVisual("character-selected", {
       previousBreed: previous.breed,
       breed: settings.breed,
@@ -154,10 +155,12 @@ export class PoseEngine {
     this.earRest.left = this.earRest.right = 0;
     this.pose.earLeft = this.pose.earRight = 0;
     this.pose.tail = this.pose.tailTip = 0;
+    this.pose.petting = 0;
+    this.finishGreeting("character-changed");
   }
 
-  private get rig(): typeof CAT | typeof PENGUIN {
-    return this.settings.breed === "penguin" ? PENGUIN : CAT;
+  private get rig() {
+    return rigForBreed(this.settings.breed);
   }
 
   // ---------------------------------------------------------------- 输入
@@ -426,6 +429,7 @@ export class PoseEngine {
 
     pose.petting = Math.max(0, pose.petting - dt * 0.6);
     this.updateSleep(now);
+    if (this.settings.breed === "hambao") this.updateGreeting();
 
     this.updateCaps(dt, now);
     this.updateBlink(dt, caught);
@@ -470,6 +474,30 @@ export class PoseEngine {
       });
       this.sleepMotion = null;
     }
+  }
+
+  /** 摸到汉堡时会露舌、摇尾。只记录整段互动的起止，避开连续移动的光标事件。 */
+  private updateGreeting(): void {
+    const { petting, privacy, sleeping, paused, time } = this.pose;
+    if (privacy || paused || sleeping) {
+      this.finishGreeting(privacy ? "privacy" : paused ? "paused" : "sleeping");
+    } else if (petting > 0.08 && !this.greeting) {
+      this.greeting = { id: ++this.nextMotionId, startedAt: time };
+      logVisual("greeting-started", {
+        breed: "hambao", motionId: this.greeting.id, source: "petting", reducedMotion: this.settings.reducedMotion,
+      });
+    } else if (petting === 0) {
+      this.finishGreeting("settled");
+    }
+  }
+
+  private finishGreeting(result: string): void {
+    if (!this.greeting) return;
+    logVisual("greeting-ended", {
+      breed: "hambao", motionId: this.greeting.id, result,
+      elapsedMs: Math.round((this.pose.time - this.greeting.startedAt) * 1000),
+    });
+    this.greeting = null;
   }
 
   private updateCaps(dt: number, now: number): void {
@@ -714,8 +742,10 @@ export class PoseEngine {
     pose.breath = Math.sin(this.breathPhase) * 1.35;
     if (penguin) return;
 
-    this.tailPhase += dt * (pose.sleeping ? 0.72 : pose.active ? 2.35 : 1.45);
-    const amplitude = pose.sleeping ? 2 : pose.active ? 7 : 5;
+    const greeting = this.settings.breed === "hambao" && !pose.sleeping && !pose.privacy && !pose.paused
+      ? pose.petting : 0;
+    this.tailPhase += dt * ((pose.sleeping ? 0.72 : pose.active ? 2.35 : 1.45) + greeting * 6);
+    const amplitude = (pose.sleeping ? 2 : pose.active ? 7 : 5) + greeting * 18;
     pose.tail = expApproach(pose.tail, amplitude * Math.sin(this.tailPhase), 5, dt);
     // 末梢比根部慢，甩起来才有鞭子的感觉
     pose.tailTip = expApproach(pose.tailTip, pose.tail * 1.85, 3, dt);

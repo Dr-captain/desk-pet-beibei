@@ -4,6 +4,7 @@ export const BREED_LABELS = {
   ginger: "橘色虎斑",
   silver: "domi",
   penguin: "小企鹅",
+  hambao: "汉堡",
 } as const;
 
 export type BreedId = keyof typeof BREED_LABELS;

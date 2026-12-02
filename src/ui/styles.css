@@ -139,7 +139,7 @@ body.settings-window {
 
 .pet-gallery {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 4px;
   padding: 7px;
 }
@@ -207,6 +207,7 @@ body.settings-window {
 .pet-option[data-breed="ginger"] { --portrait-bg: #f2ddca; }
 .pet-option[data-breed="silver"] { --portrait-bg: #dfdfda; }
 .pet-option[data-breed="penguin"] { --portrait-bg: #d8e5ea; }
+.pet-option[data-breed="hambao"] { --portrait-bg: #dbe5db; }
 
 .pet-portrait img {
   width: 100%;
@@ -490,7 +491,7 @@ body.settings-window {
   }
 }
 
-@media (max-width: 380px) {
+@media (max-width: 450px) {
   .pet-gallery {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -521,4 +522,5 @@ body.settings-window {
   .pet-option[data-breed="ginger"] { --portrait-bg: #624c3d; }
   .pet-option[data-breed="silver"] { --portrait-bg: #484941; }
   .pet-option[data-breed="penguin"] { --portrait-bg: #344a51; }
+  .pet-option[data-breed="hambao"] { --portrait-bg: #424c43; }
 }
