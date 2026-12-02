@@ -45,7 +45,8 @@ export function mountSettingsPanel(
   root: HTMLElement,
   initial: Settings,
   onChange: (settings: Settings) => void,
-  statusIcon?: StatusIcon,
+  statusIcon: StatusIcon | undefined,
+  version: string,
 ): SettingsPanel {
   let current = initial;
   const appliers: Applier[] = [];
@@ -221,6 +222,8 @@ export function mountSettingsPanel(
     makeToggle("privacy", "隐私模式", "共享屏幕时只显示敲键动作", (s) => s.privacyMode, (v) => ({ privacyMode: v })),
   );
 
+  const buildVersion = el("footer", "settings-version");
+  buildVersion.textContent = `Desk Pet ${version}`;
   const saveStatus = el("p", "settings-save-status");
   saveStatus.setAttribute("role", "status");
   root.innerHTML = "";
@@ -230,6 +233,7 @@ export function mountSettingsPanel(
     section("settings-desktop", "桌面", ...desktopRows),
     keyboard,
     behavior,
+    buildVersion,
     saveStatus,
   );
   apply(initial);

@@ -1,4 +1,5 @@
 import "./ui/styles.css";
+import { version } from "../package.json";
 import { tauriInternals } from "./input/bridge";
 import { logInteraction } from "./render/diagnostics";
 import { mountSettingsPanel } from "./ui/settings-panel";
@@ -12,7 +13,7 @@ if (!app) throw new Error("缺少挂载点 #app");
 const desktop = tauriInternals() !== null;
 const source = desktop ? "desktop" : "browser";
 const startedAt = performance.now();
-logInteraction("settings-panel-opening", { source });
+logInteraction("settings-panel-opening", { source, version });
 let saved = await loadSettings();
 let pending: Settings | undefined;
 let saving = false;
@@ -24,9 +25,10 @@ if (desktop && navigator.userAgent.includes("Windows")) statusIcon = "notificati
 const panel = mountSettingsPanel(app, saved, (next) => {
   pending = next;
   if (!saving) void flushSettings();
-}, statusIcon);
+}, statusIcon, version);
 logInteraction("settings-panel-ready", {
   source,
+  version,
   breed: saved.breed,
   statusIcon: statusIcon ?? "unavailable",
   elapsedMs: Math.round(performance.now() - startedAt),

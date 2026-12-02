@@ -29,6 +29,8 @@ Desk Pet 是一款支持 macOS 和 Windows 的桌宠。你敲键盘时，它会�
 
 从发布页下载对应系统的安装包。 [下载 Desk Pet](https://github.com/poto-aa/desk-pet/releases/latest)
 
+覆盖安装后，可以在桌宠设置页底部核对当前运行的版本号。
+
 ### Windows 10 / 11（x64）
 
 1. 下载并运行 `-setup.exe`。如果电脑缺少 WebView2，安装程序会尝试联网安装。 [Tauri 的 WebView2 安装说明](https://v2.tauri.app/distribute/windows-installer/#webview2-installation-options)

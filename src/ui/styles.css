@@ -350,6 +350,12 @@ body.settings-window {
   outline-offset: 2px;
 }
 
+.settings-version {
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
 .settings-save-status {
   position: fixed;
   z-index: 1;

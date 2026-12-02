@@ -10,6 +10,7 @@
 // 2. 采样全局键鼠，供前端每帧拉取；
 // 3. 读写设置。
 
+mod bundle_assets;
 mod desktop_menu;
 mod drag;
 mod input;
@@ -199,12 +200,14 @@ fn pet_visual_log(
 }
 
 fn main() {
+    let mut context = tauri::generate_context!();
+    let settings_entry = bundle_assets::version_settings_entry(&mut context);
     let builder = tauri::Builder::default();
     // Win32 每个进程只能为同类 Raw Input 设备指定一个接收窗口。
     #[cfg(target_os = "windows")]
     let builder = builder.device_event_filter(tauri::DeviceEventFilter::Always);
     builder
-        .setup(|app| {
+        .setup(move |app| {
             let loaded = Settings::load();
             let started = Instant::now();
             let monitor = InputMonitor::start();
@@ -217,6 +220,16 @@ fn main() {
                 visual_log: Mutex::new(()),
                 drag: Mutex::new(None),
             });
+            interaction_log::log(
+                app.handle(),
+                "settings-bundle-entry",
+                json!({
+                    "source": "startup",
+                    "version": app.package_info().version.to_string(),
+                    "entryBuild": settings_entry.as_deref(),
+                    "result": if settings_entry.is_some() { "versioned" } else { "default-entry" },
+                }),
+            );
             interaction_log::log(
                 app.handle(),
                 "input-monitor-start",
@@ -267,7 +280,7 @@ fn main() {
             pet_stop,
             pet_visual_log
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("桌宠启动失败")
         .run(|_app, _event| {
             #[cfg(any(target_os = "macos", target_os = "windows"))]
