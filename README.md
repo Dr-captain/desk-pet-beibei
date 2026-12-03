@@ -146,7 +146,9 @@ cargo tauri build --target x86_64-pc-windows-msvc -- --locked
 
 ### 新增角色
 
-在 `src/settings/types.ts` 注册角色，在 `src/render/` 添加外观，并在 `src/ui/settings-panel.ts` 注册头像。猫、汉堡和小企鹅使用各自的绘制模块，共用键鼠输入和姿态引擎。
+在 `src/settings/types.ts` 注册角色 ID 和显示名，在 `src/ui/settings-panel.ts` 登记头像。`src/pet/characters.ts` 把角色 ID 关联到骨架、动作、外观和命中轮廓。体型和动作相近的角色可以复用现有实现。
+
+角色可以通过 `createMotion` 接入自己的动作，例如 `src/pet/motion/hambao.ts` 的抚摸摇尾。动作可读取点击、悬停和打字信号，并计算自己的姿态。在 `src/render/` 实现外观，按体型定义命中区域。共用的姿态引擎处理输入优先级，画面和命中区域使用同一帧姿态。新增动作时，验证它与打字、唤醒和切换角色同时发生时如何交接。
 
 ## 许可证
 

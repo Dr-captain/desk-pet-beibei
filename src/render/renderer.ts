@@ -1,9 +1,7 @@
+import { characterForBreed } from "../pet/characters";
 import type { Pose } from "../pet/types";
 import type { Settings } from "../settings/types";
-import { BASE_SCALE, KEYBOARD, MOUSE_CENTER, rigForBreed, SIT, STAGE } from "../scene/layout";
-import { drawCat, drawForepaws } from "./cat";
-import { drawHambao, drawHambaoPaws } from "./hambao";
-import { hasCoatTextures } from "./coat-texture";
+import { BASE_SCALE, KEYBOARD, MOUSE_CENTER, SIT, STAGE } from "../scene/layout";
 import { CHARACTER_ARTWORK_VERSION, logVisual } from "./diagnostics";
 import {
   drawBubbles,
@@ -13,17 +11,9 @@ import {
   drawSoftShadow,
 } from "./fx";
 import { KEYBOARD_TOP, KeyboardLayer } from "./keyboard";
-import { PALETTES } from "./palette";
-import { drawPenguin, drawPenguinFlippers, hasDownTexture } from "./penguin";
 
 /** DPR 封顶。3x 屏上再往上加只会让每帧多算一倍像素，看不出区别。 */
 const MAX_DPR = 2.5;
-
-function drawCharacter(ctx: CanvasRenderingContext2D, pose: Pose, breed: Settings["breed"]) {
-  if (breed === "hambao") return { kind: "dog" as const, paws: drawHambao(ctx, pose) };
-  if (breed === "penguin") return { kind: "penguin" as const, flippers: drawPenguin(ctx, pose) };
-  return { kind: "cat" as const, coat: drawCat(ctx, pose, PALETTES[breed]) };
-}
 
 export class Renderer {
   private readonly ctx: CanvasRenderingContext2D;
@@ -89,26 +79,17 @@ export class Renderer {
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
 
-    const penguin = settings.breed === "penguin";
-    const rig = rigForBreed(settings.breed);
-    const textureCacheHit = appearanceChanged &&
-      (penguin ? hasDownTexture() : hasCoatTextures(settings.breed === "silver"));
-    const shadowY = settings.breed === "hambao" ? 339 : penguin ? 332 : 347;
-    drawSoftShadow(ctx, rig.centerX + pose.trunk.x * 0.7, shadowY, 92, 16, 0.21);
+    const { rig, appearance } = characterForBreed(settings.breed);
+    const textureCacheHit = appearanceChanged && appearance.hasTextures();
+    drawSoftShadow(ctx, rig.centerX + pose.trunk.x * 0.7, appearance.shadowY, 92, 16, 0.21);
     drawSoftShadow(ctx, KEYBOARD.x + KEYBOARD.width / 2, 415, 146, 12, 0.18);
 
-    const pet = drawCharacter(ctx, pose, settings.breed);
+    const drawForeground = appearance.drawBody(ctx, pose);
 
     // 键鼠叠在身体上，再画搭在键鼠上的爪子。
     this.keyboard.draw(ctx, settings, dpr, scale, pose.pressed, pose.flashes, now);
     drawMouseDevice(ctx, pose, settings.reducedMotion);
-    if (pet.kind === "penguin") {
-      drawPenguinFlippers(ctx, pet.flippers, KEYBOARD_TOP, pose);
-    } else if (pet.kind === "dog") {
-      drawHambaoPaws(ctx, pet.paws, KEYBOARD_TOP, pose);
-    } else {
-      drawForepaws(ctx, pet.coat, KEYBOARD_TOP, pose);
-    }
+    drawForeground?.(KEYBOARD_TOP);
 
     drawCapsBadge(ctx, pose);
     drawSleepMarks(ctx, pose, now, rig);
@@ -120,15 +101,15 @@ export class Renderer {
       logVisual(previous ? "appearance-applied" : "scene-ready", {
         breed: settings.breed,
         previousBreed: previous?.breed ?? "",
-        character: pet.kind,
+        character: appearance.kind,
         artworkVersion: CHARACTER_ARTWORK_VERSION,
         textureCacheHit,
         layout: settings.layout,
         showKeyLabels: settings.showKeyLabels,
         reducedMotion: settings.reducedMotion,
-        forelegRim: !penguin,
+        forelegRim: appearance.forelegRim,
         keyboardFacing: "pet",
-        matchedEyeSize: penguin || settings.breed === "silver",
+        matchedEyeSize: appearance.matchedEyeSize,
         mouseX: MOUSE_CENTER.x,
         scale: settings.scale,
         dpr,

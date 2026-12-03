@@ -1,11 +1,15 @@
-import { bell, clamp, distance, lerp, smoothstep, softLimit } from "../core/mathx";
+import { clamp, distance, lerp, softLimit } from "../core/mathx";
 import { expAlpha, expApproach } from "../core/smoothing";
 import { SPRING_CRISP, SPRING_SOFT, integrateSpring } from "../core/spring";
 import { logVisual } from "../render/diagnostics";
-import { CAT, MOUSE_CENTER, rigForBreed } from "../scene/layout";
+import { KEYBOARD_FOCUS_ORIGIN, MOUSE_CENTER } from "../scene/layout";
 import { isKeyboardCode, pawTargetFor } from "../scene/keymap";
 import type { Settings } from "../settings/types";
-import { isOnPet } from "./hit";
+import { characterForBreed, type CharacterDefinition } from "./characters";
+import { containsPoint } from "./hit";
+import { BlinkMotion } from "./motion/blink";
+import type { CharacterMotion, CharacterMotionResult } from "./motion/character-motion";
+import { SleepBehavior, SLEEP_AFTER_MS } from "./motion/sleep";
 import {
   bubbleLifetime,
   createPose,
@@ -20,7 +24,6 @@ import {
 /** 单帧 dt 上限。从长时间挂起恢复时，没有它就会瞬移。 */
 const DT_LIMIT = 0.15;
 
-const SLEEP_AFTER_MS = 60_000;
 const BUBBLE_LIMIT = 7;
 const GRIP_HOLD_MS = 450;
 const WHEEL_HIGHLIGHT_MS = 160;
@@ -34,17 +37,6 @@ const MAX_INPUT_DELAY_MS = 300;
 const INPUT_DELAY_LOG_INTERVAL_MS = 5_000;
 const CAPS_GLANCE_MS = 400;
 const CAPS_SETTLE_MS = 300;
-const BLINK_CLOSE = 0.09;
-const BLINK_HOLD = 0.04;
-const BLINK_OPEN = 0.16;
-const BLINK_OPEN_AT = BLINK_CLOSE + BLINK_HOLD;
-const BLINK_PERIOD = BLINK_OPEN_AT + BLINK_OPEN;
-const BLINK_GAPS = [4.1, 5.7, 3.3];
-const EAR_FLICK_DELAY = 2.7;
-const EAR_FLICK_GAPS = [6.2, 8.6, 7.4];
-const EAR_FLICK_DURATION = 0.24;
-
-type EarSide = "left" | "right";
 type GripSource = "pointer" | "button" | "wheel";
 
 interface KeyPress {
@@ -72,6 +64,8 @@ export class PoseEngine {
   readonly pose: Pose;
 
   private settings: Settings;
+  private character: CharacterDefinition;
+  private motion: CharacterMotion;
   private frame: InputFrame | null = null;
 
   private seenPulse = 0;
@@ -80,19 +74,11 @@ export class PoseEngine {
   private nextInputDelayLogAt = 0;
   private nextWheelDelayLogAt = 0;
   private nextMotionId = 0;
-  private sleepMotion: MotionSpan | null = null;
-  private greeting: MotionSpan | null = null;
-
-  private nextBlinkAt = BLINK_GAPS[0];
-  private blinkIndex = 1;
-  private blink: (MotionSpan & { startClosed: number }) | null = null;
+  private readonly allocateMotionId = (): number => ++this.nextMotionId;
+  private readonly sleep = new SleepBehavior(this.allocateMotionId);
+  private readonly blink = new BlinkMotion(this.allocateMotionId);
 
   private breathPhase = 0;
-  private tailPhase = 0;
-  private readonly earRest = { left: 0, right: 0 };
-  private nextEarFlickAt = EAR_FLICK_DELAY;
-  private earFlickId = 0;
-  private earFlick: { side: EarSide; startedAt: number } | null = null;
 
   private mouseWobble = { x: 0, y: 0 };
   private gripUntil = 0;
@@ -110,13 +96,16 @@ export class PoseEngine {
 
   private previousCursor: { x: number; y: number } | null = null;
   private mouseSample: { x: number; y: number } | null = null;
+  private mouseClicked = false;
 
   /** 双爪是否已经停在目标上（用于判断能不能进入空闲节流） */
   private pawsSettled = false;
 
   constructor(settings: Settings) {
     this.settings = settings;
-    this.pose = createPose(this.rig);
+    this.character = characterForBreed(settings.breed);
+    this.motion = this.character.createMotion(this.allocateMotionId, 0);
+    this.pose = createPose(this.character.rig);
     logVisual("motion-ready", {
       breed: settings.breed,
       reducedMotion: settings.reducedMotion,
@@ -138,29 +127,29 @@ export class PoseEngine {
     }
     if (previous.breed === settings.breed) return;
 
-    const rigChanged = rigForBreed(previous.breed) !== this.rig;
+    const previousCharacter = this.character;
+    const nextCharacter = characterForBreed(settings.breed);
+    this.character = nextCharacter;
+    const rigChanged = previousCharacter.rig !== nextCharacter.rig;
+    const motionReset = rigChanged || previousCharacter.createMotion !== nextCharacter.createMotion;
     logVisual("character-selected", {
       previousBreed: previous.breed,
       breed: settings.breed,
       source: "settings",
       rigChanged,
+      motionReset,
+      character: nextCharacter.appearance.kind,
     });
-    if (!rigChanged) return;
+    if (!motionReset) return;
 
-    const rig = this.rig;
+    this.motion.leave?.(this.pose.time);
+    this.motion = nextCharacter.createMotion(this.allocateMotionId, this.pose.time);
+    const rig = nextCharacter.rig;
     Object.assign(this.pose.left, rig.restLeft, { vx: 0, vy: 0 });
     Object.assign(this.pose.right, rig.restRight, { vx: 0, vy: 0 });
-    this.finishEarFlick("character-changed");
-    this.nextEarFlickAt = this.pose.time + EAR_FLICK_DELAY;
-    this.earRest.left = this.earRest.right = 0;
     this.pose.earLeft = this.pose.earRight = 0;
     this.pose.tail = this.pose.tailTip = 0;
     this.pose.petting = 0;
-    this.finishGreeting("character-changed");
-  }
-
-  private get rig() {
-    return rigForBreed(this.settings.breed);
   }
 
   // ---------------------------------------------------------------- 输入
@@ -234,6 +223,7 @@ export class PoseEngine {
         maxInputDelay = Math.max(maxInputDelay, age);
       } else if (pulse.code.startsWith("Mouse")) {
         if (!trackingBlocked && present) {
+          this.mouseClicked = true;
           this.holdMouse(now, "button");
           this.showMouseToast(pulse, now);
         }
@@ -259,10 +249,7 @@ export class PoseEngine {
 
   private pushBubble(pulse: Pulse): void {
     const pose = this.pose;
-    const anchor = pawTargetFor(pulse.code, this.settings.layout) ?? {
-      x: CAT.centerX,
-      y: CAT.restRight.y,
-    };
+    const anchor = pawTargetFor(pulse.code, this.settings.layout) ?? KEYBOARD_FOCUS_ORIGIN;
 
     pose.bubbles.push({
       id: pulse.id,
@@ -383,6 +370,7 @@ export class PoseEngine {
 
     this.previousCursor = null;
     this.mouseSample = null;
+    this.mouseClicked = false;
     this.gripUntil = 0;
   }
 
@@ -412,7 +400,7 @@ export class PoseEngine {
     );
 
     const cursor = frame ? frame.cursor : null;
-    const caught = cursor !== null && isOnPet(pose, cursor, this.settings.breed);
+    const caught = cursor !== null && containsPoint(this.character.hitShapes(pose), cursor);
 
     if (cursor !== null) {
       const prev = this.previousCursor;
@@ -428,11 +416,13 @@ export class PoseEngine {
     }
 
     pose.petting = Math.max(0, pose.petting - dt * 0.6);
-    this.updateSleep(now);
-    if (this.settings.breed === "hambao") this.updateGreeting();
+    this.sleep.update(pose, now, this.lastActionAt, this.settings.breed);
+    const { reducedMotion, breed } = this.settings;
+    this.motion.updateBehavior?.(pose, { breed, reducedMotion });
 
     this.updateCaps(dt, now);
-    this.updateBlink(dt, caught);
+    const systemPrivacy = Boolean(frame?.systemPrivacy);
+    this.blink.update(pose, dt, { caught, reducedMotion, systemPrivacy, breed });
 
     const keyTargets = this.collectKeyTargets(now);
     for (const target of [keyTargets.left, keyTargets.right]) {
@@ -445,59 +435,25 @@ export class PoseEngine {
     this.updatePosture(dt, now, keyboardActive);
     this.updateTypingDiagnostics(now, keyboardActive);
 
-    const blocked = pose.paused || Boolean(frame?.systemPrivacy);
-    this.updateIdleMotion(dt);
-    this.updateArms(dt, now, keyTargets, blocked);
-
-    pose.active = this.computeActive(keyboardActive);
-    return pose;
-  }
-
-  private updateSleep(now: number): void {
-    const idleMs = now - this.lastActionAt;
-    const sleeping = idleMs >= SLEEP_AFTER_MS && !this.pose.paused;
-    if (sleeping === this.pose.sleeping) return;
-
-    this.pose.sleeping = sleeping;
-    if (sleeping) {
-      this.sleepMotion = { id: ++this.nextMotionId, startedAt: now };
-      logVisual("sleep-started", {
-        motionId: this.sleepMotion.id,
-        breed: this.settings.breed,
-        idleMs: Math.round(idleMs),
-      });
-    } else if (this.sleepMotion) {
-      logVisual("sleep-ended", {
-        motionId: this.sleepMotion.id,
-        result: this.pose.paused ? "paused" : "awakened",
-        elapsedMs: Math.round(now - this.sleepMotion.startedAt),
-      });
-      this.sleepMotion = null;
+    if (reducedMotion) {
+      pose.breath = 0;
+    } else {
+      this.breathPhase += dt * (pose.sleeping ? 1.25 : 2);
+      pose.breath = Math.sin(this.breathPhase) * 1.35;
     }
-  }
-
-  /** 摸到汉堡时会露舌、摇尾。只记录整段互动的起止，避开连续移动的光标事件。 */
-  private updateGreeting(): void {
-    const { petting, privacy, sleeping, paused, time } = this.pose;
-    if (privacy || paused || sleeping) {
-      this.finishGreeting(privacy ? "privacy" : paused ? "paused" : "sleeping");
-    } else if (petting > 0.08 && !this.greeting) {
-      this.greeting = { id: ++this.nextMotionId, startedAt: time };
-      logVisual("greeting-started", {
-        breed: "hambao", motionId: this.greeting.id, source: "petting", reducedMotion: this.settings.reducedMotion,
-      });
-    } else if (petting === 0) {
-      this.finishGreeting("settled");
-    }
-  }
-
-  private finishGreeting(result: string): void {
-    if (!this.greeting) return;
-    logVisual("greeting-ended", {
-      breed: "hambao", motionId: this.greeting.id, result,
-      elapsedMs: Math.round((this.pose.time - this.greeting.startedAt) * 1000),
+    const allowInput = !pose.privacy && !pose.paused;
+    const clicked = this.mouseClicked;
+    this.mouseClicked = false;
+    const motion = this.motion.update(pose, {
+      breed, dt, reducedMotion, trackingGazeX: this.trackingGazeX,
+      keyboardActive: allowInput && keyboardActive,
+      hovered: allowInput && caught,
+      clicked: allowInput && clicked,
     });
-    this.greeting = null;
+    this.updateArms(dt, now, keyTargets, pose.paused || systemPrivacy, motion);
+
+    pose.active = this.computeActive(keyboardActive, motion);
+    return pose;
   }
 
   private updateCaps(dt: number, now: number): void {
@@ -522,58 +478,6 @@ export class PoseEngine {
       motionId: glance.id,
       result,
       elapsedMs: Math.round(now - glance.startedAt),
-    });
-  }
-
-  private updateBlink(dt: number, caught: boolean): void {
-    const pose = this.pose;
-    const closedAtRest = pose.privacy || pose.sleeping;
-    const suppressed = closedAtRest || pose.paused || this.settings.reducedMotion || caught;
-    if (suppressed && this.blink) {
-      const reason = pose.privacy ? "privacy"
-        : pose.sleeping ? "sleeping"
-        : pose.paused ? "paused"
-        : this.settings.reducedMotion ? "reduced-motion"
-        : "hover";
-      this.finishBlink(reason);
-    }
-
-    if (this.frame?.systemPrivacy) {
-      pose.closed = 1;
-      return;
-    }
-
-    if (pose.time >= this.nextBlinkAt) {
-      this.nextBlinkAt = pose.time + BLINK_GAPS[this.blinkIndex % BLINK_GAPS.length];
-      this.blinkIndex += 1;
-      if (!suppressed) {
-        // 从这次实际绘制开始计时，避免空闲轮询跳过闭眼阶段。
-        this.blink = { id: ++this.nextMotionId, startedAt: pose.time, startClosed: pose.closed };
-        logVisual("blink-started", { motionId: this.blink.id, breed: this.settings.breed, source: "ambient" });
-      }
-    }
-
-    const blink = this.blink;
-    if (!blink) {
-      pose.closed = expApproach(pose.closed, closedAtRest ? 1 : 0, 32, dt);
-      return;
-    }
-
-    const elapsed = pose.time - blink.startedAt;
-    const closing = smoothstep(elapsed / BLINK_CLOSE);
-    const opening = smoothstep((elapsed - BLINK_OPEN_AT) / BLINK_OPEN);
-    pose.closed = lerp(blink.startClosed, 1, closing) * (1 - opening);
-    if (elapsed >= BLINK_PERIOD) this.finishBlink("completed");
-  }
-
-  private finishBlink(result: "completed" | "privacy" | "sleeping" | "paused" | "reduced-motion" | "hover"): void {
-    const blink = this.blink;
-    if (!blink) return;
-    this.blink = null;
-    logVisual("blink-ended", {
-      motionId: blink.id,
-      result,
-      elapsedMs: Math.round((this.pose.time - blink.startedAt) * 1000),
     });
   }
 
@@ -650,11 +554,10 @@ export class PoseEngine {
 
     const c = pose.keyboardReady;
     const f = pose.mouseReach;
-    const rig = this.rig;
-    const sideLean = this.settings.breed === "penguin" ? 0.4 : 0.29;
+    const { rig, mouseSideLean } = this.character;
 
     const trunkX =
-      (pose.mouse.x - rig.centerX) * sideLean * f * (1 - 0.48 * c) +
+      (pose.mouse.x - rig.centerX) * mouseSideLean * f * (1 - 0.48 * c) +
       20 * this.keyDirection * c * (1 - 0.6 * f);
     const trunkY = 13 * f + 22 * c - 9 * f * c;
 
@@ -726,82 +629,6 @@ export class PoseEngine {
     }
   }
 
-  private updateIdleMotion(dt: number): void {
-    const pose = this.pose;
-    const penguin = this.settings.breed === "penguin";
-    if (!penguin) this.updateEars(dt);
-
-    if (this.settings.reducedMotion) {
-      pose.breath = 0;
-      pose.tail = 0;
-      pose.tailTip = 0;
-      return;
-    }
-
-    this.breathPhase += dt * (pose.sleeping ? 1.25 : 2);
-    pose.breath = Math.sin(this.breathPhase) * 1.35;
-    if (penguin) return;
-
-    const greeting = this.settings.breed === "hambao" && !pose.sleeping && !pose.privacy && !pose.paused
-      ? pose.petting : 0;
-    this.tailPhase += dt * ((pose.sleeping ? 0.72 : pose.active ? 2.35 : 1.45) + greeting * 6);
-    const amplitude = (pose.sleeping ? 2 : pose.active ? 7 : 5) + greeting * 18;
-    pose.tail = expApproach(pose.tail, amplitude * Math.sin(this.tailPhase), 5, dt);
-    // 末梢比根部慢，甩起来才有鞭子的感觉
-    pose.tailTip = expApproach(pose.tailTip, pose.tail * 1.85, 3, dt);
-  }
-
-  private updateEars(dt: number): void {
-    const pose = this.pose;
-    const reduced = this.settings.reducedMotion;
-    const petBias = pose.sleeping ? 5 : 3 * pose.petting;
-    const lean = pose.sleeping ? 0 : this.trackingGazeX * 0.65;
-    this.earRest.left = reduced ? 0 : expApproach(this.earRest.left, lean - petBias, 12, dt);
-    this.earRest.right = reduced ? 0 : expApproach(this.earRest.right, lean + petBias, 12, dt);
-    pose.earLeft = this.earRest.left;
-    pose.earRight = this.earRest.right;
-
-    if (reduced || pose.paused || pose.sleeping) {
-      if (this.earFlick) {
-        this.finishEarFlick(reduced ? "reduced-motion" : pose.paused ? "paused" : "sleeping");
-      }
-      this.nextEarFlickAt = pose.time + EAR_FLICK_DELAY;
-      return;
-    }
-
-    if (!this.earFlick && pose.time >= this.nextEarFlickAt) {
-      const index = this.earFlickId;
-      const side = index % 2 === 0 ? "left" : "right";
-      this.earFlick = { side, startedAt: pose.time };
-      this.earFlickId += 1;
-      this.nextEarFlickAt = pose.time + EAR_FLICK_GAPS[index % EAR_FLICK_GAPS.length];
-      logVisual("ear-flick-started", { flickId: this.earFlickId, side, source: "ambient" });
-    }
-
-    if (!this.earFlick) return;
-    const progress = (pose.time - this.earFlick.startedAt) / EAR_FLICK_DURATION;
-    if (progress >= 1) {
-      this.finishEarFlick("completed");
-      return;
-    }
-    // 耳根固定，耳尖先向里抽一下，再轻轻弹回原位。
-    const rotation = -8.6 * bell(progress / 0.60) + 2.1 * bell((progress - 0.56) / 0.44);
-    const ear = this.earFlick.side === "left" ? "earLeft" : "earRight";
-    pose[ear] += rotation;
-  }
-
-  private finishEarFlick(result: "completed" | "reduced-motion" | "paused" | "sleeping" | "character-changed"): void {
-    const flick = this.earFlick;
-    if (!flick) return;
-    this.earFlick = null;
-    logVisual("ear-flick-ended", {
-      flickId: this.earFlickId,
-      side: flick.side,
-      result,
-      elapsedMs: Math.round((this.pose.time - flick.startedAt) * 1000),
-    });
-  }
-
   private collectKeyTargets(now: number): { left: TimedTarget | null; right: TimedTarget | null } {
     const result: { left: TimedTarget | null; right: TimedTarget | null } = {
       left: null,
@@ -838,7 +665,7 @@ export class PoseEngine {
         result.left && result.right
           ? (result.left.p.x + result.right.p.x) / 2
           : (result.left ?? result.right)!.p.x;
-      this.keyDirection = clamp((x - CAT.centerX) / 115, -1, 1);
+      this.keyDirection = clamp((x - KEYBOARD_FOCUS_ORIGIN.x) / 115, -1, 1);
     }
 
     return result;
@@ -849,9 +676,10 @@ export class PoseEngine {
     now: number,
     targets: { left: TimedTarget | null; right: TimedTarget | null },
     blocked: boolean,
+    motion: CharacterMotionResult,
   ): void {
     const pose = this.pose;
-    const rig = this.rig;
+    const rig = this.character.rig;
     const snap = this.settings.reducedMotion || blocked;
     const tap = this.settings.reducedMotion ? 0 : Math.sin(pose.time * 14) * 3;
     const reachingMouse = !pose.anonymousTyping && !blocked && pose.mouseReach > 0.12;
@@ -866,8 +694,9 @@ export class PoseEngine {
       y: rig.restRight.y + pose.trunk.y * 0.4 + pose.breath - readyLift,
     };
 
-    let left = { ...restLeft, pressing: false };
-    let right = { ...restRight, pressing: false };
+    const allowAction = !snap && !pose.privacy;
+    let left = { ...(allowAction ? motion.restLeft ?? restLeft : restLeft), pressing: false };
+    let right = { ...(allowAction ? motion.restRight ?? restRight : restRight), pressing: false };
 
     if (pose.anonymousTyping) {
       left = { x: 201, y: 348 + tap, pressing: true };
@@ -919,10 +748,10 @@ export class PoseEngine {
       Math.abs(pose.right.x - right.x) + Math.abs(pose.right.y - right.y) < 1.5;
   }
 
-  private computeActive(keyboardActive: boolean): boolean {
+  private computeActive(keyboardActive: boolean, motion: CharacterMotionResult): boolean {
     const pose = this.pose;
 
-    if (this.earFlick || this.blink || this.capsGlance) return true;
+    if (motion.active || this.blink.active || this.capsGlance) return true;
     const closedAtRest = pose.privacy || pose.sleeping;
     if (Math.abs(pose.closed - Number(closedAtRest)) > 0.02) return true;
     if (pose.capsAlpha > 0 && pose.capsAlpha < 1) return true;
@@ -938,13 +767,4 @@ export class PoseEngine {
     // 爪子还在往目标上走或者还没回位，继续按满帧画
     return !this.pawsSettled;
   }
-}
-
-/** 气泡当前应不应该画、画多透明。 */
-export function bubbleAlpha(bubble: { atMs: number; code: string }, now: number): number {
-  const age = Math.max(0, (now - bubble.atMs) / 1000);
-  const life = bubbleLifetime(bubble.code) / 1000;
-  const fadeIn = Math.min(1, age * 10);
-  const fadeOut = Math.min(1, (life - age) * 3);
-  return Math.max(0, Math.min(fadeIn, fadeOut));
 }

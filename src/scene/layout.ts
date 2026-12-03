@@ -5,8 +5,6 @@
  * 缩放通过 ctx.scale 完成——这样矢量在任何 DPI 下都清晰，且不需要重排布局。
  */
 
-import type { BreedId } from "../settings/types";
-
 export interface Pt {
   x: number;
   y: number;
@@ -53,6 +51,9 @@ export const MOUSE_CENTER: Pt = {
   y: MOUSE_DEVICE.y + MOUSE_DEVICE.height / 2,
 };
 
+/** 按键目标缺省时的舞台参考点。 */
+export const KEYBOARD_FOCUS_ORIGIN: Pt = { x: 226, y: 334 };
+
 /** 猫的骨架锚点，身体各部件都以这些基准点为基础做偏移。 */
 export const CAT = {
   centerX: 226,
@@ -96,12 +97,6 @@ export const DOG = {
   restRight: { x: 265, y: 333 },
   pawReadyLift: 28,
 } as const;
-
-export function rigForBreed(breed: BreedId) {
-  if (breed === "penguin") return PENGUIN;
-  if (breed === "hambao") return DOG;
-  return CAT;
-}
 
 const BOARD_FOCAL = 520;
 const BOARD_TOP_Y = 336;

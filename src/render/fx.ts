@@ -1,6 +1,5 @@
 import { clamp } from "../core/mathx";
-import { bubbleAlpha } from "../pet/pose";
-import { bubbleLifetime, type MouseToast, type Pose } from "../pet/types";
+import { bubbleLifetime, type Bubble, type MouseToast, type Pose } from "../pet/types";
 import { BASE_SCALE, KEYBOARD, MOUSE_DEVICE, STAGE, projectBoard, unscaleAbout } from "../scene/layout";
 import { labelFor } from "../scene/keymap";
 import type { Settings } from "../settings/types";
@@ -220,6 +219,14 @@ function drawMouseToast(
   ctx.textBaseline = "middle";
   ctx.fillText(text, x + 22, middle + 0.5);
   ctx.restore();
+}
+
+function bubbleAlpha(bubble: Bubble, now: number): number {
+  const age = Math.max(0, (now - bubble.atMs) / 1000);
+  const life = bubbleLifetime(bubble.code) / 1000;
+  const fadeIn = Math.min(1, age * 10);
+  const fadeOut = Math.min(1, (life - age) * 3);
+  return Math.max(0, Math.min(fadeIn, fadeOut));
 }
 
 export function drawBubbles(

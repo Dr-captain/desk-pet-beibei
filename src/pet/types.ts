@@ -1,5 +1,5 @@
 import type { SpringBody } from "../core/spring";
-import { CAT, MOUSE_CENTER } from "../scene/layout";
+import { MOUSE_CENTER } from "../scene/layout";
 
 export interface Pt {
   x: number;
@@ -92,7 +92,7 @@ export interface Pose {
   capsAlpha: number;
 }
 
-export function createPose(rest: { restLeft: Pt; restRight: Pt } = CAT): Pose {
+export function createPose(rest: { restLeft: Pt; restRight: Pt }): Pose {
   return {
     time: 0,
     mouse: { ...MOUSE_CENTER },

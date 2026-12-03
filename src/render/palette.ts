@@ -1,5 +1,3 @@
-import type { BreedId } from "../settings/types";
-
 /** Cat coats share the same pose engine. */
 export interface Palette {
   furLight: string;
@@ -22,7 +20,7 @@ export interface Palette {
   longhair?: boolean;
 }
 
-export const PALETTES: Record<Exclude<BreedId, "penguin" | "hambao">, Palette> = {
+export const PALETTES = {
   charcoal: {
     furLight: "#70798a",
     fur: "#434958",
@@ -94,7 +92,9 @@ export const PALETTES: Record<Exclude<BreedId, "penguin" | "hambao">, Palette> =
     whisker: "#fffaee",
     longhair: true,
   },
-};
+} satisfies Record<string, Palette>;
+
+export type CatBreedId = keyof typeof PALETTES;
 
 export const KEYBOARD_COLORS = {
   shell: "#687b80",
