@@ -1126,6 +1126,39 @@ function drawShorthairLeg(ctx: CanvasRenderingContext2D, leg: Foreleg, pal: Pale
   ctx.restore();
 }
 
+/** 接触阴影由宽到窄三圈：[线宽, 透明度]，单位是舞台坐标。 */
+const LEG_CONTACT_SHADOW: readonly (readonly [number, number])[] = [[7, 0.08], [4.5, 0.12], [2.4, 0.18]];
+
+/**
+ * 前腿跨过胸口时的接触阴影：白腿压在白胸口上会糊成一片，看不出谁在前。
+ * 沿腿的轮廓在躯干范围内描几圈由宽到窄的暗边，内侧那半随后会被腿本身盖住。
+ * 不用 shadowBlur（每帧高斯模糊太贵），这里只是几次描边。
+ */
+function strokeLegContactShadow(
+  ctx: CanvasRenderingContext2D, legs: readonly Foreleg[], body: Path2D, pal: Palette,
+): void {
+  if (!pal.whiteBib) return;
+  ctx.save();
+  ctx.clip(body);
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  for (const [width, alpha] of LEG_CONTACT_SHADOW) {
+    ctx.lineWidth = width;
+    for (const leg of legs) {
+      // 肩根处完全透明：阴影只在手臂离开肩部、压到胸口之后才出现，
+      // 否则会在脖子、头和躯干的交界处留下一道弧线，看着像拼上去的。
+      const fade = ctx.createLinearGradient(leg.start.x, leg.start.y, leg.paw.x, leg.paw.y);
+      fade.addColorStop(0, "rgba(26, 24, 32, 0)");
+      fade.addColorStop(0.38, "rgba(26, 24, 32, 0)");
+      fade.addColorStop(0.72, `rgba(26, 24, 32, ${alpha})`);
+      fade.addColorStop(1, `rgba(26, 24, 32, ${alpha})`);
+      ctx.strokeStyle = fade;
+      ctx.stroke(leg.silhouette);
+    }
+  }
+  ctx.restore();
+}
+
 /**
  * 白毛猫的前腿先铺一层底毛：腿根的渐变是半透明的，不铺的话胸口会从腿根透出来。
  * 底毛是一团从腿内侧散开的白：左腿从肩部就开始白（接白胸），右肩往下才白（肩部留给灰背）。
@@ -1197,6 +1230,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette)
     drawLonghairChest(ctx, ruff, x - 6, shoulder, pal);
   } else {
     drawShorthairBodyCoat(ctx, body, x, shoulder, pal);
+    strokeLegContactShadow(ctx, legs, body, pal);
     fillWhiteLegBase(ctx, legs, pal);
     for (const leg of legs) drawShorthairLeg(ctx, leg, pal);
   }

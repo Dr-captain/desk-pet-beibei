@@ -51,21 +51,33 @@ export function drawGingerMarkings(
   auburn.addColorStop(1, `${pal.stripe}6e`);
   ctx.fillStyle = auburn;
   if (narrow) {
-    // 额头是"人 1 人"：两个"人"整体往中间收、外撇的笔画收进来，开叉取中间值；
-    // 中间一竖居中，和两侧等高。
-    ctx.fill(projectedPath(project, [-20, -48], [
-      [-21, -38, -23, -24, -24, -14], [-22, -22, -18, -30, -16, -37],
-      [-14, -30, -11, -22, -8, -14], [-10, -24, -12, -36, -13, -48],
-      [-15, -48, -18, -48, -20, -48],
-    ], 9));
-    ctx.fill(projectedPath(project, [13, -48], [
-      [12, -38, 10, -24, 8, -14], [10, -22, 14, -30, 16, -37],
-      [18, -30, 21, -22, 24, -14], [23, -24, 21, -36, 20, -48],
-      [18, -48, 15, -48, 13, -48],
-    ], 9));
-    ctx.fill(projectedPath(project, [-4, -50], [
-      [-1, -49, 2, -50, 4, -50], [6, -38, 3, -22, 0, -14],
-      [-2, -24, -3, -40, -4, -50],
+    // 额头是"人 1 人"，两侧各是一个倒 Y：上端一竖、下端两叉，整条笔画等粗、三端圆头，
+    // 不再把叉收成尖。整体比上一版上移 2、离眼睛远一点；叉尖外沿 x≈±8/±24、y≈-16。
+    ctx.strokeStyle = auburn;
+    ctx.lineWidth = 5;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    for (const side of [-1, 1] as const) {
+      const at: Project = (x, y) => project(side * x, y, 9);
+      const top = at(-16.5, -46.75);
+      const fork = at(-16.5, -38);
+      const left = at(-23, -19.5);
+      const right = at(-10.5, -19.5);
+      ctx.beginPath();
+      ctx.moveTo(left.x, left.y);
+      ctx.lineTo(fork.x, fork.y);
+      ctx.lineTo(right.x, right.y);
+      ctx.moveTo(top.x, top.y);
+      ctx.lineTo(fork.x, fork.y);
+      ctx.stroke();
+    }
+    // 中间一竖：上下都比上一版粗一点，底部收成圆钝头而不是尖点。
+    ctx.fill(projectedPath(project, [-4.75, -50], [
+      [-1.5, -49.2, 2.5, -50, 4.75, -50],
+      [6.5, -38, 4, -22, 2.4, -15.6],
+      [2.2, -14.4, 1.2, -14, 0, -14],
+      [-1.2, -14, -2.2, -14.4, -2.4, -15.6],
+      [-4, -22, -6.5, -38, -4.75, -50],
     ], 8));
   } else {
     // 左右两束从额顶分叉向下，中央留一线底毛，形成虎斑的 M 纹。

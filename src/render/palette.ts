@@ -118,7 +118,7 @@ export const PALETTES = {
     irisLight: "#e0eaa6",
     lid: "#35363c",
     pupil: "#1e1f24",
-    nose: "#d89a98",
+    nose: "#e28280",
     whisker: "#ffffff",
     stripe: "#26272d",
     stocky: true,
@@ -126,7 +126,7 @@ export const PALETTES = {
     whiteBib: true,
     cleanCoat: true,
     realisticMuzzle: true,
-    noseShade: "#a06468",
+    noseShade: "#a85a5c",
   },
 } satisfies Record<string, Palette>;
 
