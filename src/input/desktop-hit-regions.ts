@@ -9,6 +9,8 @@ import type { Settings } from "../settings/types";
 import type { TauriInternals } from "./bridge";
 
 const BAND_HEIGHT = 12;
+/** Rust 侧的上限（src-tauri/src/pointer_passthrough.rs 的 MAX_REGIONS）。超过会被整批拒绝。 */
+const MAX_REGIONS = 96;
 const ALIGN_X = 4;
 const UPDATE_INTERVAL_MS = 100;
 const RETRY_INTERVAL_MS = 1000;
@@ -82,11 +84,29 @@ export function artworkHitRegions(pose: Pose, settings: Settings, viewport: Rect
     x: viewport.width / STAGE.width,
     y: viewport.height / STAGE.height,
   };
+  // 条带越细命中越准，但总数超过 MAX_REGIONS 会被 Rust 整批拒绝、命中区域停在旧形状；超限时逐级加粗重算。
+  let bandHeight = BAND_HEIGHT;
+  let regions: Rect[] = [];
+  do {
+    regions = bandRegions(shapes, viewport, scale, deltas, bandHeight);
+    bandHeight *= 2;
+  } while (regions.length > MAX_REGIONS && bandHeight <= viewport.height);
+  return regions.length > MAX_REGIONS ? regions.slice(0, MAX_REGIONS) : regions;
+}
+
+/** One pass of horizontal bands at the given height. */
+function bandRegions(
+  shapes: readonly HitEllipse[],
+  viewport: Rect,
+  scale: number,
+  deltas: { x: number; y: number },
+  bandHeight: number,
+): Rect[] {
   const viewportRight = viewport.x + viewport.width;
   const regions: Rect[] = [];
 
-  for (let y = 0; y < viewport.height; y += BAND_HEIGHT) {
-    const bottom = Math.min(y + BAND_HEIGHT, viewport.height);
+  for (let y = 0; y < viewport.height; y += bandHeight) {
+    const bottom = Math.min(y + bandHeight, viewport.height);
     const topStage = unscaleAbout({ x: 0, y: y / deltas.y }, scale).y;
     const bottomStage = unscaleAbout({ x: 0, y: bottom / deltas.y }, scale).y;
     const spans: Span[] = [];

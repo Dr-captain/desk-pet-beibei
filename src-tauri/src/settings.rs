@@ -78,6 +78,32 @@ impl Settings {
         }
     }
 
+    /// 逐字段解析：单个字段类型不对只丢那个字段。
+    /// 整份 `from_str` 只要有一个坏字段就整体失败，再 `unwrap_or_default()` 会把品种、布局、音量全部重置。
+    fn parse_lenient(raw: &str) -> Self {
+        let value: serde_json::Value = serde_json::from_str(raw).unwrap_or(serde_json::Value::Null);
+        let defaults = Self::default();
+        Self {
+            breed: field(&value, "breed", defaults.breed),
+            scale: field(&value, "scale", defaults.scale),
+            layout: field(&value, "layout", defaults.layout),
+            show_key_labels: field(&value, "showKeyLabels", defaults.show_key_labels),
+            show_key_bubbles: field(&value, "showKeyBubbles", defaults.show_key_bubbles),
+            privacy_mode: field(&value, "privacyMode", defaults.privacy_mode),
+            paused: field(&value, "paused", defaults.paused),
+            reduced_motion: field(&value, "reducedMotion", defaults.reduced_motion),
+            handover_animation: field(&value, "handoverAnimation", defaults.handover_animation),
+            show_menu_bar_icon: field(&value, "showMenuBarIcon", defaults.show_menu_bar_icon),
+            click_through: field(&value, "clickThrough", defaults.click_through),
+            keyboard_sound_enabled: field(
+                &value,
+                "keyboardSoundEnabled",
+                defaults.keyboard_sound_enabled,
+            ),
+            volume: field(&value, "volume", defaults.volume),
+        }
+    }
+
     pub fn load() -> Self {
         let Some(path) = config_path() else {
             return Self::default();
@@ -85,7 +111,7 @@ impl Settings {
         let Ok(raw) = fs::read_to_string(&path) else {
             return Self::default();
         };
-        let mut settings: Self = serde_json::from_str(&raw).unwrap_or_default();
+        let mut settings = Self::parse_lenient(&raw);
         settings.normalize_desktop_controls();
         settings
     }
@@ -94,6 +120,14 @@ impl Settings {
         let path = config_path().ok_or("Settings directory is unavailable")?;
         write_json(&path, self)
     }
+}
+
+/// 取一个字段；缺失或类型不对时用 fallback，不影响其他字段。
+fn field<T: serde::de::DeserializeOwned>(value: &serde_json::Value, key: &str, fallback: T) -> T {
+    value
+        .get(key)
+        .and_then(|raw| serde_json::from_value::<T>(raw.clone()).ok())
+        .unwrap_or(fallback)
 }
 
 pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
@@ -143,5 +177,18 @@ mod tests {
         let restored: Settings = serde_json::from_value(saved).unwrap();
         assert_eq!(restored, settings);
         assert_eq!(restored.volume, 0.25);
+    }
+
+    #[test]
+    fn one_bad_field_keeps_the_rest_of_the_settings() {
+        let settings = Settings::parse_lenient(r#"{"breed":"ginger","scale":"big","volume":0.25}"#);
+        assert_eq!(settings.breed, "ginger");
+        assert_eq!(settings.scale, 1.0);
+        assert_eq!(settings.volume, 0.25);
+    }
+
+    #[test]
+    fn broken_json_falls_back_to_defaults() {
+        assert_eq!(Settings::parse_lenient("not json"), Settings::default());
     }
 }

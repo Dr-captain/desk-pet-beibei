@@ -71,6 +71,8 @@ export class PoseEngine {
   private seenPulse = 0;
   private latestPress = new Map<string, KeyPress>();
   private lastActionAt = 0;
+  /** 上一帧是否处于暂停或隐私，用来在解除时重新起算空闲时间。 */
+  private wasBlocked = false;
   private nextInputDelayLogAt = 0;
   private nextWheelDelayLogAt = 0;
   private nextMotionId = 0;
@@ -385,6 +387,10 @@ export class PoseEngine {
 
     pose.privacy = Boolean(frame?.privacy || frame?.systemPrivacy || this.settings.privacyMode);
     pose.paused = Boolean(frame?.paused || this.settings.paused);
+    // 暂停或隐私期间不累计空闲时间，解除时从此刻重新起算，否则恢复后第一帧就会睡着。
+    const blocked = pose.privacy || pose.paused;
+    if (this.wasBlocked && !blocked) this.lastActionAt = now;
+    this.wasBlocked = blocked;
     if (pose.privacy || pose.paused) {
       const reason = pose.privacy ? "privacy" : "paused";
       this.finishWheel(now, reason);
