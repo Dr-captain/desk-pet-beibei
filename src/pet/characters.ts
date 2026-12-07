@@ -1,8 +1,8 @@
 import { catAppearance, hambaoAppearance, penguinAppearance, type CharacterAppearance } from "../render/character-appearance";
 import type { CatBreedId } from "../render/palette";
-import { CAT, DOG, PENGUIN, type Pt } from "../scene/layout";
+import { CAT, DOG, DOMI, PENGUIN, type Pt } from "../scene/layout";
 import type { BreedId } from "../settings/types";
-import { catHitShapes, hambaoHitShapes, penguinHitShapes, type HitEllipse, type LimbHitGeometry } from "./hit";
+import { catHitShapes, domiLimbHitShapes, hambaoHitShapes, penguinHitShapes, type HitEllipse, type LimbHitGeometry } from "./hit";
 import { createBasicMotion, type CharacterMotionFactory } from "./motion/character-motion";
 import { createCatMotion } from "./motion/fur";
 import { createHambaoMotion } from "./motion/hambao";
@@ -12,6 +12,7 @@ export interface CharacterRig {
   centerX: number;
   headX: number;
   headY: number;
+  sleepMarkOffsetX?: number;
   mountLeft: Pt;
   mountRight: Pt;
   restLeft: Pt;
@@ -25,14 +26,14 @@ export interface CharacterDefinition {
   createMotion: CharacterMotionFactory;
   appearance: CharacterAppearance;
   hitShapes(pose: Pose): readonly HitEllipse[];
-  limbHit?: LimbHitGeometry;
+  limbHit?: LimbHitGeometry | ((pose: Pose) => HitEllipse[]);
 }
 
 const CAT_LIMB_HIT: LimbHitGeometry = {
   rootRadius: 25, tipRadius: 16, trunkYFactor: 0.76, segmentLength: 17, bend: 0,
 };
 
-function catCharacter(breed: CatBreedId, limbHit = CAT_LIMB_HIT): CharacterDefinition {
+function catCharacter(breed: CatBreedId, limbHit: CharacterDefinition["limbHit"] = CAT_LIMB_HIT): CharacterDefinition {
   return {
     rig: CAT,
     mouseSideLean: 0.29,
@@ -47,7 +48,10 @@ const CHARACTERS: Record<BreedId, CharacterDefinition> = {
   charcoal: catCharacter("charcoal"),
   cream: catCharacter("cream", { ...CAT_LIMB_HIT, rootRadius: 20 }),
   ginger: catCharacter("ginger"),
-  silver: catCharacter("silver"),
+  silver: {
+    ...catCharacter("silver", domiLimbHitShapes),
+    rig: DOMI,
+  },
   mine: catCharacter("mine"),
   penguin: {
     rig: PENGUIN,

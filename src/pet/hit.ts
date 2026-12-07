@@ -1,5 +1,7 @@
 import { clamp, lerp } from "../core/mathx";
-import { DOMI_HEAD_TILT, headFrame } from "../render/head-frame";
+import { domiBodyTransform, domiLegCurve } from "../render/domi-body";
+import { domiHeadProjector } from "../render/domi-head";
+import { headFrame } from "../render/head-frame";
 import type { CatBreedId } from "../render/palette";
 import { CAT, DOG, PENGUIN } from "../scene/layout";
 import type { Pt } from "../scene/layout";
@@ -97,8 +99,65 @@ export function penguinHitShapes(pose: Pose): HitEllipse[] {
   ];
 }
 
+// 面部、耳尖和胸毛的动作幅度不同，在原画上取各区域的四个边界点，再投影到桌面。
+function paintingOval(project: (x: number, y: number) => Pt) {
+  return (x: number, y: number, rx: number, ry: number, tilt = 0): HitEllipse => {
+    const left = project(x - rx, y - rx * tilt);
+    const right = project(x + rx, y + rx * tilt);
+    const top = project(x, y - ry);
+    const bottom = project(x, y + ry);
+    const ux = (right.x - left.x) / 2, uy = (right.y - left.y) / 2;
+    const vx = (bottom.x - top.x) / 2, vy = (bottom.y - top.y) / 2;
+    const radiusX = Math.hypot(ux, vx);
+    return {
+      x: (left.x + right.x + top.x + bottom.x) / 4,
+      y: (left.y + right.y + top.y + bottom.y) / 4,
+      rx: radiusX, ry: Math.abs(ux * vy - uy * vx) / radiusX,
+      slope: (ux * uy + vx * vy) / (radiusX * radiusX),
+    };
+  };
+}
+
+function domiHitShapes(pose: Pose): HitEllipse[] {
+  const head = paintingOval(domiHeadProjector(pose));
+  const [a, b, c, d, tx, ty] = domiBodyTransform(pose);
+  const body = paintingOval((x, y) => ({ x: a * x + c * y + tx, y: b * x + d * y + ty }));
+  const sway = pose.tail * 0.002 + pose.tailTip * 0.004;
+  const tuft = (x: number, y: number, rootX: number, rx: number, angle: number, slope: number) => {
+    const dx = x - rootX;
+    const dy = y - 1323;
+    return body(rootX + dx * Math.cos(angle) - dy * Math.sin(angle),
+      1323 + dx * Math.sin(angle) + dy * Math.cos(angle), rx, 176, slope + angle);
+  };
+  return [
+    head(780, 650, 362, 384), head(780, 403, 391, 175),
+    head(542, 285, 121, 99, 0.4), head(1044, 310, 128, 106, -0.37),
+    head(466, 477, 113, 109, -0.16), head(1100, 425, 82, 140, 0.08),
+    head(478, 777, 220, 349, 0.15), head(1099, 745, 212, 328, 0.07),
+    head(814, 939, 317, 295, -0.02),
+    body(750, 1125, 502, 302), body(756, 1268, 487, 159),
+    // 两侧羽状尾毛垂在臀部旁，随尾根轻摆。
+    tuft(244, 1227, 390, 147, sway * 0.7, 0.11),
+    tuft(1304, 1234, 1135, 136, -sway, -0.19),
+  ];
+}
+
+export function domiLimbHitShapes(pose: Pose): HitEllipse[] {
+  const shapes: HitEllipse[] = [];
+  for (const side of ["left", "right"] as const) {
+    const point = domiLegCurve(pose, side);
+    // 从活动肩到掌心沿绘制曲线布点，远端按键和鼠标姿势也能点到弯曲的手肘。
+    for (let step = 0; step <= 10; step++) {
+      const { x, y, radius } = point(step / 10);
+      shapes.push({ x, y, rx: radius, ry: radius });
+    }
+  }
+  return shapes;
+}
+
 export function catHitShapes(pose: Pose, breed: CatBreedId): HitEllipse[] {
-  const headOval = projectedHeadOval(pose, CAT, breed === "silver" ? DOMI_HEAD_TILT : 0);
+  if (breed === "silver") return domiHitShapes(pose);
+  const headOval = projectedHeadOval(pose, CAT);
   const bodyX = CAT.centerX + pose.trunk.x;
   const shoulder = CAT.shoulderY + pose.trunk.y * 0.82 + pose.breath;
   const seat = CAT.hipY + 21 + pose.trunk.y * 0.28;
@@ -106,18 +165,6 @@ export function catHitShapes(pose: Pose, breed: CatBreedId): HitEllipse[] {
   const tailY = seat - 3;
   const tip = pose.tailTip * 0.68;
   const sway = pose.tail * 0.46;
-  if (breed === "silver") {
-    return [
-      headOval(0, 3, 74, 52), headOval(-1, 17, 85, 28),
-      headOval(-54, -48, 18, 23, -7), headOval(54, -50, 18, 23, -7),
-      { x: bodyX - 6, y: shoulder + 20, rx: 76, ry: 38 },
-      { x: bodyX + 9, y: (shoulder + seat) * 0.5 + 8, rx: 80, ry: (seat - shoulder) * 0.5 - 4 },
-      // 尾梢和尾根各自跟随动作，尾巴卷起后中间的空隙留空。
-      { x: tailX + 123, y: tailY - 71 + tip, rx: 31, ry: 15 },
-      { x: tailX + 144, y: tailY - 48 + (tip + sway) * 0.5, rx: 17, ry: 29 },
-      { x: tailX + 111, y: tailY - 15 + sway, rx: 38, ry: 13 },
-    ];
-  }
 
   const point = breed === "cream";
   const solid = breed === "charcoal";

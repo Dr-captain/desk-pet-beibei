@@ -81,6 +81,7 @@ export class Renderer {
 
     const { rig, appearance } = characterForBreed(settings.breed);
     const textureCacheHit = appearanceChanged && appearance.hasTextures();
+    if (previous?.breed !== settings.breed) appearance.prepare?.();
     drawSoftShadow(ctx, rig.centerX + pose.trunk.x * 0.7, appearance.shadowY, 92, 16, 0.21);
     drawSoftShadow(ctx, KEYBOARD.x + KEYBOARD.width / 2, 415, 146, 12, 0.18);
 
