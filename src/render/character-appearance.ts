@@ -23,7 +23,7 @@ export function catAppearance(breed: CatBreedId): CharacterAppearance {
     shadowY: 347,
     forelegRim: true,
     matchedEyeSize: longhair,
-    hasTextures: () => hasCoatTextures(longhair),
+    hasTextures: () => hasCoatTextures(longhair, "cleanCoat" in palette && palette.cleanCoat === true),
     drawBody(ctx, pose) {
       const cat = drawCat(ctx, pose, palette);
       return (boardTop) => drawForepaws(ctx, cat, boardTop, pose);

@@ -39,6 +39,12 @@ const SHORT_TAILS: Record<Exclude<CatBreedId, "silver">, TailOval[]> = {
     [139, -37, 14, 18, -0.76], [142, -54, 12, 18, -0.05],
     [127, -67, 20, 8.5, 0.02],
   ],
+  // 带虎斑的短毛猫共用同一条尾巴路径。
+  mine: [
+    [84, -9, 35, 13, -0.08], [115, -20, 27, 12, -0.52],
+    [139, -37, 14, 18, -0.76], [142, -54, 12, 18, -0.05],
+    [127, -67, 20, 8.5, 0.02],
+  ],
 };
 
 /** 近似贴合绘制轮廓的椭圆可供抚摸检测和桌面点击区域复用。 */
@@ -115,10 +121,11 @@ export function catHitShapes(pose: Pose, breed: CatBreedId): HitEllipse[] {
 
   const point = breed === "cream";
   const solid = breed === "charcoal";
+  const stocky = breed === "mine";
   const earsX = point ? 54 : 50;
   const earsY = solid ? -51 : -55;
   const earsHeight = solid ? 29 : 31;
-  const hipWidth = point ? 55 : solid ? 75 : 67;
+  const hipWidth = point ? 55 : solid ? 75 : stocky ? 81 : 67;
 
   return [
     headOval(0, 4, point ? 65 : 73, 53),

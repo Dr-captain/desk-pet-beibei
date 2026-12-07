@@ -18,6 +18,18 @@ export interface Palette {
   point?: { light: string; dark: string };
   stripe?: string;
   longhair?: boolean;
+  /** 壮实体型：放宽肩臀与前腿，接近标准短毛猫的骨架。 */
+  stocky?: boolean;
+  /** 白色一直延伸到前腿根部，而不只是爪子。 */
+  whiteLegs?: boolean;
+  /** 白色延伸到鼻梁、脸颊下半和整片胸口。 */
+  whiteBib?: boolean;
+  /** 白毛面积大：毛丝纹理改用很淡的深色墨水，否则白毛上像沾了灰。 */
+  cleanCoat?: boolean;
+  /** 宽鼻头带鼻线和鼻孔，嘴是嘴角向下的倒 V，而不是上翘的微笑。 */
+  realisticMuzzle?: boolean;
+  /** 鼻线、鼻孔和人中的颜色。 */
+  noseShade?: string;
 }
 
 export const PALETTES = {
@@ -91,6 +103,30 @@ export const PALETTES = {
     nose: "#916e70",
     whisker: "#fffaee",
     longhair: true,
+  },
+  mine: {
+    furLight: "#c6c8cc",
+    fur: "#93959b",
+    furDark: "#595b61",
+    rimLight: "#ecebe8",
+    belly: "#fbfaf6",
+    muzzle: "#ffffff",
+    innerEar: "#eecbc6",
+    innerEarShade: "#a8838a",
+    irisShade: "#6c7a3a",
+    iris: "#a9b966",
+    irisLight: "#e0eaa6",
+    lid: "#35363c",
+    pupil: "#1e1f24",
+    nose: "#d89a98",
+    whisker: "#ffffff",
+    stripe: "#26272d",
+    stocky: true,
+    whiteLegs: true,
+    whiteBib: true,
+    cleanCoat: true,
+    realisticMuzzle: true,
+    noseShade: "#a06468",
   },
 } satisfies Record<string, Palette>;
 

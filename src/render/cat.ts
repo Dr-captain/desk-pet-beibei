@@ -3,7 +3,7 @@ import { CLOSED_LID_THRESHOLD, type Pose } from "../pet/types";
 import { CAT, type Pt } from "../scene/layout";
 import { DOMI_HEAD_TILT, headFrame, projectedPath, type Curve, type Point, type Project } from "./head-frame";
 import { drawCoatTexture, drawFaceTexture } from "./coat-texture";
-import { drawGingerMarkings, drawPointMask } from "./shorthair-markings";
+import { drawGingerMarkings, drawPointMask, drawWhiteBib } from "./shorthair-markings";
 import type { Palette } from "./palette";
 import { clipToDeskProps, fillEllipse } from "./path";
 
@@ -57,8 +57,16 @@ const GINGER_FACE: ShorthairFace = {
   eyeWidth: 15.5, eyeHeight: 14.4, eyeTilt: 0.115, pupilWidth: 0.61,
 };
 
+/** 壮实的短毛猫：脸圆但没有夸张的腮毛簇，耳朵略大。 */
+const MINE_FACE: ShorthairFace = {
+  contour: CHARCOAL_FACE.contour,
+  earTip: [52, -80], earRadius: 6.5, eyeSpacing: 26.5,
+  eyeWidth: 16.2, eyeHeight: 13.4, eyeTilt: 0.08, pupilWidth: 0.6,
+};
+
 function shorthairFace(pal: Palette): ShorthairFace {
   if (pal.point) return POINT_FACE;
+  if (pal.stocky) return MINE_FACE;
   return pal.stripe ? GINGER_FACE : CHARCOAL_FACE;
 }
 
@@ -174,8 +182,8 @@ function drawEar(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, pa
 }
 
 function bodyPath(x: number, y: number, bottom: number, lean: number, pal: Palette): Path2D {
-  const shoulder = pal.point ? 38 : pal.stripe ? 47 : 57;
-  const haunch = pal.point ? 62 : pal.stripe ? 76 : 84;
+  const shoulder = pal.point ? 38 : pal.stocky ? 60 : pal.stripe ? 47 : 57;
+  const haunch = pal.point ? 62 : pal.stocky ? 90 : pal.stripe ? 76 : 84;
   const path = new Path2D();
   path.moveTo(x - 23, y - 12);
   path.bezierCurveTo(x + 3, y - 20, x + shoulder - 7, y - 11, x + shoulder, y + 12);
@@ -341,8 +349,8 @@ function foreleg(pose: Pose, side: Side, pal: Palette): Foreleg {
     start.y + dy * t + ny * offset,
   ];
 
-  const shoulderWidth = pal.point ? 17 : pal.stripe ? 21 : 25;
-  const palm = pal.point ? 11.4 : pal.stripe ? 14.2 : 15.5;
+  const shoulderWidth = pal.point ? 17 : pal.stocky ? 23 : pal.stripe ? 21 : 25;
+  const palm = pal.point ? 11.4 : pal.stocky ? 14.8 : pal.stripe ? 14.2 : 15.5;
   const upperRoot = pal.longhair ? -0.11 : -0.035;
   const upperStart = coordinates(upperRoot, shoulderWidth * 0.65);
   const upperCurve: Curve = [
@@ -612,19 +620,100 @@ function drawFace(ctx: CanvasRenderingContext2D, project: Project, pose: Pose, p
   }
   ctx.restore();
 
-  const nose = projectedPath(project, [-6.4, 16.5], [
-    [-5.8, 13.5, 5.1, 13.1, 6.4, 16.4],
-    [6.8, 18.7, 2, 22, 0, 22.1],
-    [-2, 22, -6.8, 18.8, -6.4, 16.5],
-  ], 30);
-  const noseBridge = project(-2, 15.5, 30);
-  const noseTip = project(0, 22, 30);
+  // 宽鼻头的猫按真实比例放大鼻子，并画出鼻线和鼻孔。
+  const realistic = pal.realisticMuzzle === true;
+  const nose = realistic
+    ? projectedPath(project, [-9.0, 18.6], [
+      [-8.4, 13.0, 8.4, 13.0, 9.0, 18.6],
+      [9.6, 22.4, 2.6, 26.2, 0, 27.4],
+      [-2.6, 26.2, -9.6, 22.4, -9.0, 18.6],
+    ], 30)
+    : projectedPath(project, [-6.4, 16.5], [
+      [-5.8, 13.5, 5.1, 13.1, 6.4, 16.4],
+      [6.8, 18.7, 2, 22, 0, 22.1],
+      [-2, 22, -6.8, 18.8, -6.4, 16.5],
+    ], 30);
+  const noseBridge = project(realistic ? -2.6 : -2, realistic ? 15.4 : 15.5, 30);
+  const noseTip = project(0, realistic ? 27.4 : 22, 30);
   const nosePaint = ctx.createLinearGradient(noseBridge.x, noseBridge.y, noseTip.x, noseTip.y);
   nosePaint.addColorStop(0, pal.nose);
   nosePaint.addColorStop(0.65, pal.nose);
-  nosePaint.addColorStop(1, pal.lid);
+  nosePaint.addColorStop(1, realistic ? pal.noseShade ?? pal.nose : pal.lid);
   ctx.fillStyle = nosePaint;
   ctx.fill(nose);
+
+  if (realistic) {
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.strokeStyle = pal.noseShade ?? pal.lid;
+    ctx.lineWidth = 1;
+    ctx.stroke(nose);
+    // 鼻孔从鼻翼边缘向下向内切进来，把鼻头下半部分成两翼和中间一条细茎。
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = `${pal.lid}cc`;
+    for (const side of [-1, 1] as const) {
+      const outer = project(side * 7.4, 21.0, 30);
+      const bend = project(side * 6.2, 22.6, 30);
+      const inner = project(side * 4.2, 23.6, 30);
+      ctx.beginPath();
+      ctx.moveTo(outer.x, outer.y);
+      ctx.quadraticCurveTo(bend.x, bend.y, inner.x, inner.y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 人中很短。嘴是 ω 形：每一侧从人中斜下、在底部圆润地转弯、再扬起到嘴角；
+    // 照片里嘴角那一笔被白毛盖住，所以看上去只是个倒 V。
+    const apex = project(0, 30.2, 28);
+    ctx.beginPath();
+    ctx.moveTo(noseTip.x, noseTip.y);
+    ctx.lineTo(apex.x, apex.y);
+    ctx.strokeStyle = `${pal.lid}c0`;
+    ctx.lineWidth = 1.15;
+    ctx.stroke();
+
+    // 两道唇线之间的暗缝只填到六成高，往下留白。
+    const gapRight = project(2.1, 34.8, 28);
+    const gapLeft = project(-2.1, 34.8, 28);
+    const gapRightBend = project(0.8, 32.4, 28);
+    const gapLeftBend = project(-0.8, 32.4, 28);
+    const gapBottom = project(0, 35.2, 28);
+    const gapShade = ctx.createLinearGradient(0, apex.y, 0, gapBottom.y);
+    gapShade.addColorStop(0, `${pal.lid}d8`);
+    gapShade.addColorStop(1, `${pal.lid}60`);
+    ctx.beginPath();
+    ctx.moveTo(apex.x, apex.y);
+    ctx.quadraticCurveTo(gapRightBend.x, gapRightBend.y, gapRight.x, gapRight.y);
+    ctx.quadraticCurveTo(gapBottom.x, gapBottom.y, gapLeft.x, gapLeft.y);
+    ctx.quadraticCurveTo(gapLeftBend.x, gapLeftBend.y, apex.x, apex.y);
+    ctx.closePath();
+    ctx.fillStyle = gapShade;
+    ctx.fill();
+
+    // 唇线：中间最深，往两侧嘴角渐渐隐入白毛。
+    const cornerRight = project(13.4, 33.2, 26);
+    const cornerLeft = project(-13.4, 33.2, 26);
+    const dropRight = project(1.2, 37.0, 28);
+    const dropLeft = project(-1.2, 37.0, 28);
+    const sweepRight = project(10.0, 42.5, 27);
+    const sweepLeft = project(-10.0, 42.5, 27);
+    const lipShade = ctx.createLinearGradient(cornerLeft.x, 0, cornerRight.x, 0);
+    lipShade.addColorStop(0, `${pal.lid}1c`);
+    lipShade.addColorStop(0.22, `${pal.lid}50`);
+    lipShade.addColorStop(0.5, `${pal.lid}d8`);
+    lipShade.addColorStop(0.78, `${pal.lid}50`);
+    lipShade.addColorStop(1, `${pal.lid}1c`);
+    ctx.beginPath();
+    ctx.moveTo(apex.x, apex.y);
+    ctx.bezierCurveTo(dropRight.x, dropRight.y, sweepRight.x, sweepRight.y, cornerRight.x, cornerRight.y);
+    ctx.moveTo(apex.x, apex.y);
+    ctx.bezierCurveTo(dropLeft.x, dropLeft.y, sweepLeft.x, sweepLeft.y, cornerLeft.x, cornerLeft.y);
+    ctx.strokeStyle = lipShade;
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    return;
+  }
 
   ctx.beginPath();
   const philtrum = project(0, pal.longhair ? 26.5 : 27, 28);
@@ -678,7 +767,8 @@ function drawCatHead(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette, he
     if (pal.point) {
       drawPointMask(ctx, project, pal);
     } else if (pal.stripe) {
-      drawGingerMarkings(ctx, project, pal);
+      drawGingerMarkings(ctx, project, pal, pal.whiteBib === true);
+      if (pal.whiteBib) drawWhiteBib(ctx, project, pal);
     } else {
       // 蓝灰短毛的前额拱起，两颊留暗，铜色眼睛在浓毛里仍有层次。
       blendFur(ctx, project(-17, -30, 8), 44, 23, pal.furLight, 0.46);
@@ -689,7 +779,7 @@ function drawCatHead(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette, he
       }
     }
   }
-  drawFaceTexture(ctx, project, pal.longhair === true);
+  drawFaceTexture(ctx, project, pal.longhair === true, pal.cleanCoat === true);
   ctx.restore();
 
   drawFace(ctx, project, pose, pal);
@@ -817,7 +907,7 @@ function drawShorthairBodyCoat(
   ctx.clip(body);
   ctx.translate(x, shoulder);
   // 近处的胯骨接到沉在坐点上的后腿，亮面集中在弯曲的上缘。
-  const haunchX = pal.point ? 56 : pal.stripe ? 66 : 71;
+  const haunchX = pal.point ? 56 : pal.stocky ? 71 : pal.stripe ? 66 : 71;
   const haunch = ctx.createRadialGradient(haunchX - 4, 62, 3, haunchX, 74, 41);
   haunch.addColorStop(0, `${pal.furLight}70`);
   haunch.addColorStop(0.58, `${pal.furLight}21`);
@@ -853,23 +943,52 @@ function drawShorthairBodyCoat(
     ctx.quadraticCurveTo(-52, 54, -66, 54);
     ctx.fill();
 
-    const bib = ctx.createLinearGradient(-20, 0, 15, 68);
-    bib.addColorStop(0, pal.muzzle);
-    bib.addColorStop(0.6, pal.belly);
-    bib.addColorStop(1, pal.furLight);
-    ctx.fillStyle = bib;
-    ctx.beginPath();
-    ctx.moveTo(-39, -8);
-    ctx.bezierCurveTo(-43, 10, -36, 21, -34, 37);
-    ctx.quadraticCurveTo(-30, 34, -29, 31);
-    ctx.bezierCurveTo(-28, 49, -17, 56, -7, 62);
-    ctx.quadraticCurveTo(-9, 58, -8, 54);
-    ctx.quadraticCurveTo(-2, 62, 4, 65);
-    ctx.bezierCurveTo(5, 50, 25, 47, 29, 25);
-    ctx.quadraticCurveTo(30, 28, 31, 32);
-    ctx.bezierCurveTo(38, 13, 31, -1, 26, -8);
-    ctx.closePath();
-    ctx.fill();
+    if (pal.whiteBib) {
+      // 白色从胸口往两侧铺开：左边整片白，右边渐渐过渡到灰色的背部，
+      // 这样右前腿的外缘接的是渐变而不是一堵灰墙。
+      const white = ctx.createLinearGradient(85, 20, -25, 55);
+      white.addColorStop(0, `${pal.muzzle}00`);
+      white.addColorStop(0.3, `${pal.muzzle}66`);
+      white.addColorStop(0.58, `${pal.muzzle}d8`);
+      white.addColorStop(1, pal.muzzle);
+      ctx.fillStyle = white;
+      // 从身体上沿开始铺，胸口顶上不留一条灰边（裁剪会限制在身体轮廓内）。
+      ctx.fillRect(-90, -24, 190, 152);
+    }
+
+    if (pal.whiteBib) {
+      // 白毛猫的胸口是一整片白，只在正中画一颗灰色的小心。
+      const heart = ctx.createLinearGradient(0, 16, 0, 36);
+      heart.addColorStop(0, pal.furLight);
+      heart.addColorStop(1, pal.fur);
+      ctx.fillStyle = heart;
+      ctx.beginPath();
+      ctx.moveTo(4, 36);
+      ctx.bezierCurveTo(-9, 27, -9, 16, -3, 16);
+      ctx.bezierCurveTo(0, 16, 3, 18, 4, 21);
+      ctx.bezierCurveTo(5, 18, 8, 16, 11, 16);
+      ctx.bezierCurveTo(17, 16, 17, 27, 4, 36);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      const bib = ctx.createLinearGradient(-20, 0, 15, 68);
+      bib.addColorStop(0, pal.muzzle);
+      bib.addColorStop(0.6, pal.belly);
+      bib.addColorStop(1, pal.furLight);
+      ctx.fillStyle = bib;
+      ctx.beginPath();
+      ctx.moveTo(-39, -8);
+      ctx.bezierCurveTo(-43, 10, -36, 21, -34, 37);
+      ctx.quadraticCurveTo(-30, 34, -29, 31);
+      ctx.bezierCurveTo(-28, 49, -17, 56, -7, 62);
+      ctx.quadraticCurveTo(-9, 58, -8, 54);
+      ctx.quadraticCurveTo(-2, 62, 4, 65);
+      ctx.bezierCurveTo(5, 50, 25, 47, 29, 25);
+      ctx.quadraticCurveTo(30, 28, 31, 32);
+      ctx.bezierCurveTo(38, 13, 31, -1, 26, -8);
+      ctx.closePath();
+      ctx.fill();
+    }
   } else if (pal.point) {
     blendFur(ctx, { x: -8, y: 34 }, 39, 63, pal.belly, 0.68);
   } else {
@@ -895,7 +1014,7 @@ function drawShorthairBodyCoat(
   }
 
   ctx.translate(0, 48);
-  drawCoatTexture(ctx, "short-body");
+  drawCoatTexture(ctx, pal.cleanCoat ? "short-body-clean" : "short-body");
   ctx.restore();
 }
 
@@ -918,29 +1037,70 @@ function drawShorthairLeg(ctx: CanvasRenderingContext2D, leg: Foreleg, pal: Pale
   if (pal.stripe) {
     ctx.save();
     ctx.scale(leg.side, 1);
-    ctx.fillStyle = `${pal.stripe}e0`;
-    ctx.beginPath();
-    ctx.moveTo(35, -57);
-    ctx.bezierCurveTo(19, -55, 10, -60, -8, -53);
-    ctx.bezierCurveTo(7, -54, 17, -48, 35, -50);
-    ctx.moveTo(33, -40);
-    ctx.bezierCurveTo(17, -44, 6, -45, -11, -35);
-    ctx.bezierCurveTo(7, -39, 17, -33, 33, -34);
-    ctx.fill();
-    const sock = ctx.createLinearGradient(-10, -21, 8, 11);
-    sock.addColorStop(0, pal.belly);
-    sock.addColorStop(0.68, pal.muzzle);
-    sock.addColorStop(1, pal.furLight);
-    ctx.fillStyle = sock;
-    ctx.beginPath();
-    ctx.moveTo(-32, -17);
-    ctx.bezierCurveTo(-19, -15, -12, -25, -3, -22);
-    ctx.quadraticCurveTo(2, -20, 3, -23);
-    ctx.bezierCurveTo(12, -25, 16, -31, 31, -28);
-    ctx.lineTo(31, 15);
-    ctx.lineTo(-32, 15);
-    ctx.closePath();
-    ctx.fill();
+    const upperBand = (): void => {
+      ctx.moveTo(35, -57);
+      ctx.bezierCurveTo(19, -55, 10, -60, -8, -53);
+      ctx.bezierCurveTo(7, -54, 17, -48, 35, -50);
+    };
+    const lowerBand = (): void => {
+      ctx.moveTo(33, -40);
+      ctx.bezierCurveTo(17, -44, 6, -45, -11, -35);
+      ctx.bezierCurveTo(7, -39, 17, -33, 33, -34);
+    };
+    const topBand = (): void => {
+      ctx.moveTo(34, -74);
+      ctx.bezierCurveTo(18, -72, 9, -77, -9, -70);
+      ctx.bezierCurveTo(6, -71, 16, -65, 34, -67);
+    };
+    if (!pal.whiteLegs) {
+      ctx.fillStyle = `${pal.stripe}e0`;
+      ctx.beginPath();
+      upperBand();
+      lowerBand();
+      ctx.fill();
+    }
+    // 袜子是爪子的明暗。白腿的猫要画在白色覆盖层之上，否则会被盖成一块平板白。
+    const paintSock = (): void => {
+      const sock = ctx.createLinearGradient(-10, -21, 8, 11);
+      sock.addColorStop(0, pal.belly);
+      sock.addColorStop(0.68, pal.muzzle);
+      sock.addColorStop(1, pal.furLight);
+      ctx.fillStyle = sock;
+      ctx.beginPath();
+      ctx.moveTo(-32, -17);
+      ctx.bezierCurveTo(-19, -15, -12, -25, -3, -22);
+      ctx.quadraticCurveTo(2, -20, 3, -23);
+      ctx.bezierCurveTo(12, -25, 16, -31, 31, -28);
+      ctx.lineTo(31, 15);
+      ctx.lineTo(-32, 15);
+      ctx.closePath();
+      ctx.fill();
+    };
+    if (!pal.whiteLegs) paintSock();
+
+    if (pal.whiteLegs) {
+      // 肘部以下是白的，肩根保留底毛，和身体侧面的虎斑接上。
+      const leg = ctx.createLinearGradient(0, -58, 0, -22);
+      leg.addColorStop(0, `${pal.muzzle}00`);
+      leg.addColorStop(0.5, `${pal.muzzle}f0`);
+      leg.addColorStop(1, pal.muzzle);
+      ctx.fillStyle = leg;
+      ctx.fillRect(-46, -58, 92, 78);
+      paintSock();
+      // 虎斑三道：肩根一道最深，往下两道渐渐化进白毛。
+      ctx.fillStyle = `${pal.stripe}c8`;
+      ctx.beginPath();
+      topBand();
+      ctx.fill();
+      ctx.fillStyle = `${pal.stripe}a8`;
+      ctx.beginPath();
+      upperBand();
+      ctx.fill();
+      ctx.fillStyle = `${pal.stripe}70`;
+      ctx.beginPath();
+      lowerBand();
+      ctx.fill();
+    }
     ctx.restore();
   } else {
     const pawLight = ctx.createRadialGradient(-3.8, -2, 0, -1, -4, 19);
@@ -953,7 +1113,7 @@ function drawShorthairLeg(ctx: CanvasRenderingContext2D, leg: Foreleg, pal: Pale
   ctx.save();
   ctx.translate(0, -35);
   ctx.globalAlpha *= 0.64;
-  drawCoatTexture(ctx, "short-body");
+  drawCoatTexture(ctx, pal.cleanCoat ? "short-body-clean" : "short-body");
   ctx.restore();
   ctx.strokeStyle = pal.stripe ? `${pal.furDark}81` : `${pal.lid}91`;
   ctx.lineWidth = 1.1;
@@ -964,6 +1124,28 @@ function drawShorthairLeg(ctx: CanvasRenderingContext2D, leg: Foreleg, pal: Pale
   ctx.quadraticCurveTo(5.2, 5.7, 4.7, 3.8);
   ctx.stroke();
   ctx.restore();
+}
+
+/**
+ * 白毛猫的前腿先铺一层底毛：腿根的渐变是半透明的，不铺的话胸口会从腿根透出来。
+ * 底毛是一团从腿内侧散开的白：左腿从肩部就开始白（接白胸），右肩往下才白（肩部留给灰背）。
+ * 主绘制和 drawForepaws 的重绘都要调用，否则重绘带上移到腿根时会出现一道灰缝。
+ */
+function fillWhiteLegBase(
+  ctx: CanvasRenderingContext2D, legs: readonly Foreleg[], pal: Palette,
+): void {
+  if (!pal.whiteBib) return;
+  for (const leg of legs) {
+    const cx = leg.start.x - leg.side * 8;
+    const cy = leg.start.y + (leg.side === 1 ? 18 : 8);
+    const reach = leg.side === 1 ? 30 : 34;
+    const base = ctx.createRadialGradient(cx, cy, 2, cx, cy, reach);
+    base.addColorStop(0, pal.muzzle);
+    base.addColorStop(0.55, `${pal.muzzle}e6`);
+    base.addColorStop(1, `${pal.muzzle}00`);
+    ctx.fillStyle = base;
+    ctx.fill(leg.silhouette);
+  }
 }
 
 export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette): CatPaint {
@@ -1015,6 +1197,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette)
     drawLonghairChest(ctx, ruff, x - 6, shoulder, pal);
   } else {
     drawShorthairBodyCoat(ctx, body, x, shoulder, pal);
+    fillWhiteLegBase(ctx, legs, pal);
     for (const leg of legs) drawShorthairLeg(ctx, leg, pal);
   }
 
@@ -1043,6 +1226,8 @@ export function drawForepaws(
   clipToDeskProps(ctx, boardTop - 2, pose.mouse.y);
   ctx.fillStyle = cat.fur;
   for (const leg of cat.legs) ctx.fill(leg.silhouette);
+  // 重绘带里也要铺同一层底毛，否则鼠标抬高时腿根会多出一道灰缝。
+  fillWhiteLegBase(ctx, cat.legs, cat.palette);
   const paintLeg = cat.palette.longhair ? drawLonghairLeg : drawShorthairLeg;
   for (const leg of cat.legs) paintLeg(ctx, leg, cat.palette);
   ctx.restore();

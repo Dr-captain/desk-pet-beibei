@@ -8,10 +8,11 @@ import charcoal from "./portraits/charcoal.webp";
 import cream from "./portraits/cream.webp";
 import ginger from "./portraits/ginger.webp";
 import hambao from "./portraits/hambao.webp";
+import mine from "./portraits/mine.webp";
 import penguin from "./portraits/penguin.webp";
 import silver from "./portraits/silver.webp";
 
-const PORTRAITS: Record<BreedId, string> = { charcoal, cream, ginger, silver, penguin, hambao };
+const PORTRAITS: Record<BreedId, string> = { charcoal, cream, ginger, silver, penguin, hambao, mine };
 
 export interface SettingsPanel {
   /** 外部改动（比如另一个窗口改了）时刷新控件，不触发回调。 */

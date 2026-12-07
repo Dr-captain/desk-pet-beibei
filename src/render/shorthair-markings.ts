@@ -38,7 +38,9 @@ export function drawPointMask(ctx: CanvasRenderingContext2D, project: Project, p
   ctx.restore();
 }
 
-export function drawGingerMarkings(ctx: CanvasRenderingContext2D, project: Project, pal: Palette): void {
+export function drawGingerMarkings(
+  ctx: CanvasRenderingContext2D, project: Project, pal: Palette, narrow = false,
+): void {
   if (!pal.stripe) return;
   ctx.save();
   const crown = project(0, -49, 9);
@@ -48,21 +50,40 @@ export function drawGingerMarkings(ctx: CanvasRenderingContext2D, project: Proje
   auburn.addColorStop(0.40, `${pal.stripe}a8`);
   auburn.addColorStop(1, `${pal.stripe}6e`);
   ctx.fillStyle = auburn;
-  // 左右两束从额顶分叉向下，中央留一线底毛，形成虎斑的 M 纹。
-  ctx.fill(projectedPath(project, [-23, -48], [
-    [-20, -42, -26, -28, -35, -22], [-28, -23, -22, -28, -19, -36],
-    [-17, -30, -10, -25, -4, -22], [-7, -30, -16, -35, -16, -48],
-    [-18, -48, -21, -48, -23, -48],
-  ], 9));
-  ctx.fill(projectedPath(project, [12, -48], [
-    [14, -39, 7, -28, 0, -20], [7, -22, 13, -28, 17, -35],
-    [20, -29, 27, -23, 35, -22], [27, -28, 19, -37, 20, -47],
-    [18, -48, 15, -48, 12, -48],
-  ], 9));
-  ctx.fill(projectedPath(project, [-5, -50], [
-    [-2, -49, 1, -50, 3, -50], [5, -44, 1, -39, -1, -35],
-    [0, -41, -4, -46, -5, -50],
-  ], 8));
+  if (narrow) {
+    // 额头是"人 1 人"：两个"人"整体往中间收、外撇的笔画收进来，开叉取中间值；
+    // 中间一竖居中，和两侧等高。
+    ctx.fill(projectedPath(project, [-20, -48], [
+      [-21, -38, -23, -24, -24, -14], [-22, -22, -18, -30, -16, -37],
+      [-14, -30, -11, -22, -8, -14], [-10, -24, -12, -36, -13, -48],
+      [-15, -48, -18, -48, -20, -48],
+    ], 9));
+    ctx.fill(projectedPath(project, [13, -48], [
+      [12, -38, 10, -24, 8, -14], [10, -22, 14, -30, 16, -37],
+      [18, -30, 21, -22, 24, -14], [23, -24, 21, -36, 20, -48],
+      [18, -48, 15, -48, 13, -48],
+    ], 9));
+    ctx.fill(projectedPath(project, [-4, -50], [
+      [-1, -49, 2, -50, 4, -50], [6, -38, 3, -22, 0, -14],
+      [-2, -24, -3, -40, -4, -50],
+    ], 8));
+  } else {
+    // 左右两束从额顶分叉向下，中央留一线底毛，形成虎斑的 M 纹。
+    ctx.fill(projectedPath(project, [-23, -48], [
+      [-20, -42, -26, -28, -35, -22], [-28, -23, -22, -28, -19, -36],
+      [-17, -30, -10, -25, -4, -22], [-7, -30, -16, -35, -16, -48],
+      [-18, -48, -21, -48, -23, -48],
+    ], 9));
+    ctx.fill(projectedPath(project, [12, -48], [
+      [14, -39, 7, -28, 0, -20], [7, -22, 13, -28, 17, -35],
+      [20, -29, 27, -23, 35, -22], [27, -28, 19, -37, 20, -47],
+      [18, -48, 15, -48, 12, -48],
+    ], 9));
+    ctx.fill(projectedPath(project, [-5, -50], [
+      [-2, -49, 1, -50, 3, -50], [5, -44, 1, -39, -1, -35],
+      [0, -41, -4, -46, -5, -50],
+    ], 8));
+  }
 
   for (const side of [-1, 1] as const) {
     const flank: Project = (x, y, z) => project(side * x, y + (side === -1 ? 2 : 0), z);
@@ -82,5 +103,28 @@ export function drawGingerMarkings(ctx: CanvasRenderingContext2D, project: Proje
       [39, 24, 46, 25, 53, 22], [59, 20, 64, 13, 65, 8],
     ], 10));
   }
+  ctx.restore();
+}
+
+/**
+ * 高白猫的脸：鼻梁、两颊下半和下巴连成一片白，
+ * 灰色虎斑只留在额头和眼周。
+ */
+export function drawWhiteBib(ctx: CanvasRenderingContext2D, project: Project, pal: Palette): void {
+  ctx.save();
+  const center = project(0, 12, 20);
+  const right = project(48, 12, 20);
+  const down = project(0, 54, 20);
+  ctx.transform((right.x - center.x) / 48, (right.y - center.y) / 48,
+    (down.x - center.x) / 42, (down.y - center.y) / 42, center.x, center.y);
+
+  // 鼻梁：一条窄白从两眼之间接到鼻头。
+  maskWash(ctx, 0, -4, 15, 27, 0, pal.muzzle, `${pal.muzzle}d8`);
+  for (const side of [-1, 1] as const) {
+    // 两颊下半：白色从口鼻向外铺到脸颊边缘。
+    maskWash(ctx, side * 31, 24, 36, 25, side * 0.22, pal.muzzle, `${pal.muzzle}dc`);
+  }
+  // 下巴：把嘴周的白连成整片。
+  maskWash(ctx, 0, 33, 46, 25, 0, pal.muzzle, `${pal.muzzle}ec`);
   ctx.restore();
 }

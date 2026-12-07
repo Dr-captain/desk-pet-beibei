@@ -48,6 +48,7 @@ const CHARACTERS: Record<BreedId, CharacterDefinition> = {
   cream: catCharacter("cream", { ...CAT_LIMB_HIT, rootRadius: 20 }),
   ginger: catCharacter("ginger"),
   silver: catCharacter("silver"),
+  mine: catCharacter("mine"),
   penguin: {
     rig: PENGUIN,
     mouseSideLean: 0.4,
