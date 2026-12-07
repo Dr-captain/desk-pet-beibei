@@ -584,16 +584,19 @@ export class PoseEngine {
     const yawTarget = 0.44 * attention * lerp(gazeX, mouseDirX, mouseBias);
     const pitchTarget = 0.23 * attention * lerp(gazeY, mouseDirY, mouseBias);
 
-    pose.headYaw = expApproach(pose.headYaw, yawTarget, 8, dt);
-    pose.headPitch = expApproach(pose.headPitch, pitchTarget, 8, dt);
-
     // 眼睛比头更早到位，所以给了更高的速率
     const kbdBias = keyboardFocus * 0.85;
     const lookingUp = now < this.lookUpUntil;
     const cursorGazeX = softLimit((cx - rig.centerX) / 170, 1) * 7;
     const cursorGazeY = softLimit((cy - rig.headY) / 170, 1) * 5;
     const gx = lerp(cursorGazeX, 6 * this.keyDirection, kbdBias);
-    const gy = lookingUp ? -7 : lerp(cursorGazeY, 5, kbdBias);
+    const normalGazeY = lerp(cursorGazeY, 5, kbdBias);
+    const gy = lookingUp ? -7 : normalGazeY;
+
+    // Domi 的插画五官共用颈部转轴，让头慢半拍看向眼睛选中的键位或光标。
+    const paintedCat = this.settings.breed === "silver";
+    pose.headYaw = expApproach(pose.headYaw, paintedCat ? gx * (0.44 / 7) : yawTarget, 8, dt);
+    pose.headPitch = expApproach(pose.headPitch, paintedCat ? normalGazeY * (0.23 / 5) : pitchTarget, 8, dt);
 
     // 上瞥只改眼睛，转身和耳朵继续使用普通视线。
     this.trackingGazeX = expApproach(this.trackingGazeX, gx, 13, dt);

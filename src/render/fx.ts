@@ -295,12 +295,12 @@ export function drawSleepMarks(
   ctx: CanvasRenderingContext2D,
   pose: Pose,
   now: number,
-  head: { headX: number; headY: number },
+  head: { headX: number; headY: number; sleepMarkOffsetX?: number },
 ): void {
   if (!pose.sleeping) return;
 
   const t = now / 1000;
-  const baseX = head.headX + pose.headLean.x + 74;
+  const baseX = head.headX + pose.headLean.x + (head.sleepMarkOffsetX ?? 74);
   const baseY = head.headY - 22;
 
   ctx.save();

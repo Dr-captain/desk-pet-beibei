@@ -23,7 +23,9 @@ interface Span {
 function artworkShapes(pose: Pose, breed: Settings["breed"]): HitEllipse[] {
   const { rig, limbHit, hitShapes } = characterForBreed(breed);
   const shapes = [...hitShapes(pose)];
-  if (limbHit) {
+  if (typeof limbHit === "function") {
+    shapes.push(...limbHit(pose));
+  } else if (limbHit) {
     for (const side of [-1, 1]) {
       const mount = side < 0 ? rig.mountLeft : rig.mountRight;
       const tip = side < 0 ? pose.left : pose.right;

@@ -70,6 +70,19 @@ export const CAT = {
   mountRight: { x: 268, y: 231 },
 } as const;
 
+/** 插画里 Domi 坐得更低，两只前爪靠近胸口中线。 */
+export const DOMI = {
+  ...CAT,
+  centerX: 225,
+  headX: 225,
+  headY: 190,
+  sleepMarkOffsetX: 110,
+  mountLeft: { x: 181.436, y: 259.25 },
+  mountRight: { x: 265.584, y: 259.25 },
+  restLeft: { x: 204.21, y: 326.221 },
+  restRight: { x: 242.424, y: 326.221 },
+} as const;
+
 /** 幼年企鹅站得更紧凑，鳍在休息时朝身体两侧收拢。 */
 export const PENGUIN = {
   centerX: CAT.centerX,
