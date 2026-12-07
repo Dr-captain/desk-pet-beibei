@@ -17,6 +17,13 @@ const IDLE_POLL_MS = 125;
 /** rAF 在窗口被遮挡时会被系统压到 1Hz 甚至停掉，用定时器兜底。 */
 const WATCHDOG_MS = 65;
 
+/** 渲染连续失败时的退避：250ms 起，每次翻倍，5s 封顶；成功一次即清零。 */
+const FAILURE_BACKOFF_MIN_MS = 250;
+const FAILURE_BACKOFF_MAX_MS = 5_000;
+
+/** 连续失败时最多每 5s 上报一次，避免每秒 60 条日志刷屏。 */
+const ERROR_REPORT_INTERVAL_MS = 5_000;
+
 /**
  * 帧循环。
  *
@@ -31,6 +38,8 @@ export class FrameLoop {
   private lastRenderAt = 0;
   private running = false;
   private errorCount = 0;
+  private failureBackoffMs = 0;
+  private lastErrorReportAt = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly options: FrameLoopOptions) {}
 
@@ -38,6 +47,9 @@ export class FrameLoop {
     if (this.running) return;
     this.running = true;
     this.lastRenderAt = 0;
+    this.errorCount = 0;
+    this.failureBackoffMs = 0;
+    this.lastErrorReportAt = Number.NEGATIVE_INFINITY;
     this.schedule();
   }
 
@@ -70,13 +82,21 @@ export class FrameLoop {
     this.clearPending();
     if (!this.running || !this.options.shouldRun()) return;
 
-    if (now - this.lastRenderAt >= MIN_FRAME_MS) {
+    // 连续失败时按退避间隔重试，不再每帧都撞一次。
+    if (now - this.lastRenderAt >= Math.max(MIN_FRAME_MS, this.failureBackoffMs)) {
       try {
         this.options.render(now);
         this.errorCount = 0;
+        this.failureBackoffMs = 0;
       } catch (error) {
         this.errorCount += 1;
-        if (this.errorCount === 1) this.options.onError?.(error);
+        this.failureBackoffMs = this.failureBackoffMs
+          ? Math.min(this.failureBackoffMs * 2, FAILURE_BACKOFF_MAX_MS)
+          : FAILURE_BACKOFF_MIN_MS;
+        if (now - this.lastErrorReportAt >= ERROR_REPORT_INTERVAL_MS) {
+          this.lastErrorReportAt = now;
+          this.options.onError?.(error);
+        }
       }
       this.lastRenderAt = now;
     }

@@ -99,8 +99,9 @@ fn pet_poll(state: State<'_, AppState>, window: WebviewWindow) -> Snapshot {
         snapshot.cursor = macos_cursor::sample(&window, &state.cursor_tracker, snapshot.now);
     }
 
+    // 与 pointer_passthrough 的命中区域换算保持同一套原点：都用 inner_position。
     #[cfg(not(target_os = "macos"))]
-    if let (Ok(origin), Ok(scale)) = (window.outer_position(), window.scale_factor()) {
+    if let (Ok(origin), Ok(scale)) = (window.inner_position(), window.scale_factor()) {
         if scale > 0.0 {
             snapshot.cursor.x = (snapshot.cursor.x - origin.x as f64) / scale;
             snapshot.cursor.y = (snapshot.cursor.y - origin.y as f64) / scale;

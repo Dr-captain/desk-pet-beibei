@@ -2,6 +2,8 @@ import { logInteraction } from "../render/diagnostics";
 import type { TauriInternals } from "./bridge";
 
 const DRAG_THRESHOLD = 4;
+/** IPC 挂起时的兜底：超过这个时间就按失败处理，否则拖拽和右键菜单会被永久卡住。 */
+const IPC_TIMEOUT_MS = 5_000;
 type ClientPoint = Pick<MouseEvent, "clientX" | "clientY">;
 
 interface Drag {
@@ -14,6 +16,17 @@ interface Drag {
   moved: boolean;
   frame?: number;
   end?: { cancelled: boolean; reason: string };
+}
+
+/** 给 IPC 加超时：原生侧不回应时也要让状态机继续走完，不能一直卡在 pending。 */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error(`ipc timeout after ${ms}ms`)), ms);
+    promise.then(
+      (value) => { window.clearTimeout(timer); resolve(value); },
+      (error) => { window.clearTimeout(timer); reject(error); },
+    );
+  });
 }
 
 function hitsArtwork(canvas: HTMLCanvasElement, point: ClientPoint): boolean {
@@ -40,7 +53,10 @@ export function mountDesktopControls(canvas: HTMLCanvasElement, ipc: TauriIntern
     session.pending = true;
     logInteraction("drag-gesture-requested", { source: "desktop-pet" });
     try {
-      session.accepted = await ipc.invoke<boolean>("pet_start_drag", { x: session.x, y: session.y });
+      session.accepted = await withTimeout(
+        ipc.invoke<boolean>("pet_start_drag", { x: session.x, y: session.y }),
+        IPC_TIMEOUT_MS,
+      );
       logInteraction("drag-request-completed", { accepted: session.accepted, elapsedMs: elapsed(requestedAt) });
       if (!session.accepted) end(session, true, "rejected");
     } catch (error) {
@@ -56,7 +72,7 @@ export function mountDesktopControls(canvas: HTMLCanvasElement, ipc: TauriIntern
     session.moved = false;
     session.pending = true;
     try {
-      await ipc.invoke("pet_move_drag");
+      await withTimeout(ipc.invoke("pet_move_drag"), IPC_TIMEOUT_MS);
     } catch (error) {
       logInteraction("drag-move-failed", { issue: String(error) }, "warn");
       end(session, true, "move-failed");
@@ -68,7 +84,7 @@ export function mountDesktopControls(canvas: HTMLCanvasElement, ipc: TauriIntern
 
   async function finish(session: Drag, { cancelled, reason }: NonNullable<Drag["end"]>): Promise<void> {
     try {
-      if (session.accepted) await ipc.invoke("pet_end_drag", { cancelled });
+      if (session.accepted) await withTimeout(ipc.invoke("pet_end_drag", { cancelled }), IPC_TIMEOUT_MS);
       if (session.requestedAt !== undefined) {
         logInteraction("drag-gesture-ended", { cancelled, reason, elapsedMs: elapsed(session.requestedAt) });
       }
@@ -154,7 +170,7 @@ export function mountDesktopControls(canvas: HTMLCanvasElement, ipc: TauriIntern
     menuPending = true;
     const startedAt = performance.now();
     logInteraction("context-menu-requested", { source });
-    void ipc.invoke("pet_open_context_menu", { x: point.clientX, y: point.clientY }).catch((error: unknown) => {
+    void withTimeout(ipc.invoke("pet_open_context_menu", { x: point.clientX, y: point.clientY }), IPC_TIMEOUT_MS).catch((error: unknown) => {
       logInteraction("context-menu-request-failed", { source, issue: String(error), elapsedMs: elapsed(startedAt) }, "warn");
     }).finally(() => {
       menuPending = false;
