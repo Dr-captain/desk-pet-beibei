@@ -7,7 +7,19 @@ import { drawGingerMarkings, drawPointMask, drawWhiteBib } from "./shorthair-mar
 import type { Palette } from "./palette";
 import { clipToDeskProps, fillEllipse } from "./path";
 
-type Side = -1 | 1;
+export type Side = -1 | 1;
+
+/**
+ * 插画材质：轮廓和动作仍走程序化的路径，只是用插画躯干/前腿的纹理来填。
+ * 每帧由调用方按当前姿态生成。
+ */
+export interface CatCoat {
+  body(ctx: CanvasRenderingContext2D): CanvasPattern | null;
+  /** 把这条前腿的纹理画出来，内外两侧都要贴到轮廓；调用方已经裁剪在腿的轮廓里。 */
+  paintLeg(ctx: CanvasRenderingContext2D, leg: Foreleg): void;
+  /** 画在身体上的额外标记（比如胸口的心）。 */
+  decorate?(ctx: CanvasRenderingContext2D): void;
+}
 
 interface ShorthairFace {
   contour: Curve[];
@@ -318,13 +330,42 @@ function drawLonghairTail(ctx: CanvasRenderingContext2D, x: number, y: number, p
   ctx.restore();
 }
 
-interface Foreleg {
+export interface Foreleg {
   side: Side;
   silhouette: Path2D;
   start: Pt;
   paw: Pt;
   angle: number;
+  /**
+   * 轮廓在参数 t（0 肩 → 1 爪）处离腿轴多远：[低偏移, 高偏移]，
+   * 沿垂直于腿轴的方向量（和 silhouette 用同一套坐标）。只覆盖到爪冠开始为止。
+   * 插画贴图按每一行的实际宽度铺，内外两侧都贴到轮廓。
+   */
+  edges(t: number): readonly [number, number];
+  /** 爪冠从腿的哪个参数开始（两条边的贝塞尔到此为止）。 */
+  pawFrom: number;
   rim: { from: Point; curve: Curve; strength: number };
+}
+
+/** 腿的上下两条边缘在 (沿腿 t, 横向偏移) 里各是一条三次贝塞尔；采样成表后按 t 查偏移。 */
+const EDGE_SAMPLES = 32;
+
+function edgeOffsets(points: ReadonlyArray<readonly [number, number]>): (t: number) => number {
+  const ts: number[] = [];
+  const offs: number[] = [];
+  for (let i = 0; i <= EDGE_SAMPLES; i++) {
+    const u = i / EDGE_SAMPLES;
+    const a = (1 - u) ** 3, b = 3 * (1 - u) ** 2 * u, c = 3 * (1 - u) * u * u, d = u ** 3;
+    ts.push(a * points[0][0] + b * points[1][0] + c * points[2][0] + d * points[3][0]);
+    offs.push(a * points[0][1] + b * points[1][1] + c * points[2][1] + d * points[3][1]);
+  }
+  return (t: number) => {
+    const x = clamp(t, ts[0], ts[EDGE_SAMPLES]);
+    for (let i = 1; i <= EDGE_SAMPLES; i++) {
+      if (x <= ts[i]) return offs[i - 1] + (offs[i] - offs[i - 1]) * ((x - ts[i - 1]) / (ts[i] - ts[i - 1] || 1));
+    }
+    return offs[EDGE_SAMPLES];
+  };
 }
 
 function foreleg(pose: Pose, side: Side, pal: Palette): Foreleg {
@@ -388,12 +429,21 @@ function foreleg(pose: Pose, side: Side, pal: Palette): Foreleg {
   // 光线从左上方来，两边互换时亮度先降到零。
   const facingLight = -0.32 * nx - 0.95 * ny;
   const illuminated = facingLight >= 0;
+  // 和上面画轮廓用的是同两条贝塞尔，只是在 (t, 偏移) 里再采样一遍给贴图用。
+  const upperEdge = edgeOffsets([
+    [upperRoot, shoulderWidth * 0.65], [0.25, shoulderWidth + bend], [0.74, palm + bend], [0.93, palm],
+  ]);
+  const lowerEdge = edgeOffsets([
+    [upperRoot, -shoulderWidth * 0.65], [0.25, -shoulderWidth + bend], [0.7, -palm + bend], [0.94, -palm],
+  ]);
   return {
     side,
     silhouette: path,
     start,
     paw,
     angle,
+    edges: (t) => [lowerEdge(t), upperEdge(t)],
+    pawFrom: 0.93,
     rim: {
       from: illuminated ? upperStart : lowerStart,
       curve: illuminated ? upperCurve : lowerCurve,
@@ -898,6 +948,7 @@ interface CatPaint {
   fur: CanvasGradient;
   legs: [Foreleg, Foreleg];
   palette: Palette;
+  coat?: CatCoat;
 }
 
 function drawShorthairBodyCoat(
@@ -1136,6 +1187,7 @@ const LEG_CONTACT_SHADOW: readonly (readonly [number, number])[] = [[7, 0.08], [
  */
 function strokeLegContactShadow(
   ctx: CanvasRenderingContext2D, legs: readonly Foreleg[], body: Path2D, pal: Palette,
+  skipPaw = false,
 ): void {
   if (!pal.whiteBib) return;
   ctx.save();
@@ -1145,6 +1197,27 @@ function strokeLegContactShadow(
   for (const [width, alpha] of LEG_CONTACT_SHADOW) {
     ctx.lineWidth = width;
     for (const leg of legs) {
+      // 插画材质的爪冠比程序化腿宽：阴影描到爪冠会顺着它勒出一圈灰边，
+      // 所以只描腿身，爪冠那一段先裁掉（后面整只爪子都会盖上来）
+      if (skipPaw) {
+        const dx = leg.paw.x - leg.start.x, dy = leg.paw.y - leg.start.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const along = { x: dx / len, y: dy / len };
+        const across = { x: along.y, y: -along.x };
+        const cut = (leg.pawFrom - 1) * len;
+        const at = (ahead: number, lateral: number): [number, number] => [
+          leg.start.x + along.x * ahead + across.x * lateral,
+          leg.start.y + along.y * ahead + across.y * lateral,
+        ];
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(...at(cut, 900));
+        ctx.lineTo(...at(cut, -900));
+        ctx.lineTo(...at(cut - 2000, -900));
+        ctx.lineTo(...at(cut - 2000, 900));
+        ctx.closePath();
+        ctx.clip();
+      }
       // 肩根处完全透明：阴影只在手臂离开肩部、压到胸口之后才出现，
       // 否则会在脖子、头和躯干的交界处留下一道弧线，看着像拼上去的。
       const fade = ctx.createLinearGradient(leg.start.x, leg.start.y, leg.paw.x, leg.paw.y);
@@ -1154,6 +1227,7 @@ function strokeLegContactShadow(
       fade.addColorStop(1, `rgba(26, 24, 32, ${alpha})`);
       ctx.strokeStyle = fade;
       ctx.stroke(leg.silhouette);
+      if (skipPaw) ctx.restore();
     }
   }
   ctx.restore();
@@ -1181,7 +1255,22 @@ function fillWhiteLegBase(
   }
 }
 
-export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette): CatPaint {
+/** 插画材质的前腿：裁在腿的轮廓里画纹理，再描受光的那条边。主绘制和 drawForepaws 的重绘共用。 */
+function paintCoatedLeg(
+  ctx: CanvasRenderingContext2D, coat: CatCoat, leg: Foreleg, pal: Palette,
+): void {
+  ctx.save();
+  ctx.clip(leg.silhouette);
+  coat.paintLeg(ctx, leg);
+  ctx.restore();
+  drawForelegRim(ctx, leg, pal.rimLight);
+}
+
+/** options.head / options.tail 传 false 时不画程序化的头 / 尾巴；coat 给了就用插画纹理填身体和前腿。 */
+export function drawCat(
+  ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette,
+  options: { head?: boolean; tail?: boolean; coat?: CatCoat; headDrop?: number } = {},
+): CatPaint {
   const x = CAT.centerX + pose.trunk.x;
   const shoulder = CAT.shoulderY + pose.trunk.y * 0.82 + pose.breath;
   const bottom = CAT.hipY + 21 + pose.trunk.y * 0.28;
@@ -1194,7 +1283,7 @@ export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette)
   const ruff = longhair ? longhairRuffPath(x - 6, shoulder) : undefined;
   const legs: [Foreleg, Foreleg] = [foreleg(pose, -1, pal), foreleg(pose, 1, pal)];
   const drawTail = longhair ? drawLonghairTail : drawShorthairTail;
-  drawTail(ctx, CAT.centerX + 4 + pose.trunk.x * 0.36, bottom - 3, pose, pal);
+  if (options.tail !== false) drawTail(ctx, CAT.centerX + 4 + pose.trunk.x * 0.36, bottom - 3, pose, pal);
 
   // 躯干和前腿共用一层底色，肩部相交的边缘不会露出来。
   const silhouette = new Path2D();
@@ -1228,6 +1317,21 @@ export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette)
       drawLonghairLeg(ctx, leg, pal);
     }
     drawLonghairChest(ctx, ruff, x - 6, shoulder, pal);
+  } else if (options.coat) {
+    // 插画材质：轮廓和动作仍是程序化的，只是用插画躯干/前腿的纹理来填。
+    const coat = options.coat;
+    const bodyPattern = coat.body(ctx);
+    if (bodyPattern) {
+      ctx.fillStyle = bodyPattern;
+      ctx.fill(body);
+    }
+    coat.decorate?.(ctx);
+    // 只描腿身的接触阴影：全描的话会顺着更宽的爪冠勒出一圈灰边
+    strokeLegContactShadow(ctx, legs, body, pal, true);
+    // 先铺一层白：贴图的肩根是羽化的，不铺的话肩部和轮廓的抗锯齿边会露出深色底色。
+    ctx.fillStyle = pal.muzzle;
+    for (const leg of legs) ctx.fill(leg.silhouette);
+    for (const leg of legs) paintCoatedLeg(ctx, coat, leg, pal);
   } else {
     drawShorthairBodyCoat(ctx, body, x, shoulder, pal);
     strokeLegContactShadow(ctx, legs, body, pal);
@@ -1236,16 +1340,17 @@ export function drawCat(ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette)
   }
 
   // 让下巴阴影跨过肩和前腿，避免在躯干路径的边缘被切断。
-  const chinShadow = ctx.createRadialGradient(headX + 5, headY + 39, 7, headX + 5, headY + 42, 65);
+  const shadowY = headY + (options.headDrop ?? 0);
+  const chinShadow = ctx.createRadialGradient(headX + 5, shadowY + 39, 7, headX + 5, shadowY + 42, 65);
   chinShadow.addColorStop(0, `${pal.lid}${pal.longhair ? "3d" : "52"}`);
   chinShadow.addColorStop(0.42, `${pal.lid}${pal.longhair ? "22" : "35"}`);
   chinShadow.addColorStop(0.76, `${pal.lid}14`);
   chinShadow.addColorStop(1, `${pal.lid}00`);
   ctx.fillStyle = chinShadow;
   ctx.fill(silhouette);
-  drawCatHead(ctx, pose, pal, headX, headY);
+  if (options.head !== false) drawCatHead(ctx, pose, pal, headX, headY);
 
-  return { fur, legs, palette: pal };
+  return { fur, legs, palette: pal, coat: options.coat };
 }
 
 export function drawForepaws(
@@ -1260,6 +1365,13 @@ export function drawForepaws(
   clipToDeskProps(ctx, boardTop - 2, pose.mouse.y);
   ctx.fillStyle = cat.fur;
   for (const leg of cat.legs) ctx.fill(leg.silhouette);
+  if (cat.coat) {
+    ctx.fillStyle = cat.palette.muzzle;
+    for (const leg of cat.legs) ctx.fill(leg.silhouette);
+    for (const leg of cat.legs) paintCoatedLeg(ctx, cat.coat, leg, cat.palette);
+    ctx.restore();
+    return;
+  }
   // 重绘带里也要铺同一层底毛，否则鼠标抬高时腿根会多出一道灰缝。
   fillWhiteLegBase(ctx, cat.legs, cat.palette);
   const paintLeg = cat.palette.longhair ? drawLonghairLeg : drawShorthairLeg;

@@ -3,6 +3,7 @@ import type { CatBreedId } from "../render/palette";
 import { CAT, DOG, DOMI, PENGUIN, type Pt } from "../scene/layout";
 import type { BreedId } from "../settings/types";
 import { catHitShapes, domiLimbHitShapes, hambaoHitShapes, penguinHitShapes, type HitEllipse, type LimbHitGeometry } from "./hit";
+import { createBeibeiMotion } from "./motion/beibei";
 import { createBasicMotion, type CharacterMotionFactory } from "./motion/character-motion";
 import { createCatMotion } from "./motion/fur";
 import { createHambaoMotion } from "./motion/hambao";
@@ -52,7 +53,8 @@ const CHARACTERS: Record<BreedId, CharacterDefinition> = {
     ...catCharacter("silver", domiLimbHitShapes),
     rig: DOMI,
   },
-  mine: catCharacter("mine"),
+  // beibei 有自己的抚摸反应（尾巴摇得更快），其余和别的短毛猫一样。
+  mine: { ...catCharacter("mine"), createMotion: createBeibeiMotion },
   penguin: {
     rig: PENGUIN,
     mouseSideLean: 0.4,
