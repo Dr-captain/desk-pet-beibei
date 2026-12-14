@@ -11,4 +11,4 @@
 # 本地私有内容：参考照片、本地工具目录、自打安装包（安装包走 GitHub Releases）
 /reference/
 /.codely-cli/
-/Desk-Pet_0.3.0_beibei_x64-setup.exe
+/Desk-Pet_*_beibei_x64-setup.exe
