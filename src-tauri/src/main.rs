@@ -135,6 +135,10 @@ fn apply_desktop_settings(
     if click_through_changed && next.click_through {
         pointer_passthrough::set_full(window, true, source)?;
     }
+
+    if next.keep_on_top != previous.keep_on_top {
+        let _ = window.set_always_on_top(next.keep_on_top);
+    }
     Ok(())
 }
 
@@ -155,7 +159,8 @@ fn update_settings(app: &tauri::AppHandle, mut next: Settings) -> Result<Setting
         .ok_or("Pet window is unavailable")?;
     let started = Instant::now();
     let desktop_change = next.show_menu_bar_icon != previous.show_menu_bar_icon
-        || next.click_through != previous.click_through;
+        || next.click_through != previous.click_through
+        || next.keep_on_top != previous.keep_on_top;
     let result =
         apply_desktop_settings(&window, &previous, &next, "settings").and_then(|_| next.save());
     let rollback = match &result {
@@ -172,6 +177,7 @@ fn update_settings(app: &tauri::AppHandle, mut next: Settings) -> Result<Setting
                 "source": "settings",
                 "showMenuBarIcon": next.show_menu_bar_icon,
                 "clickThrough": next.click_through,
+                "keepOnTop": next.keep_on_top,
                 "result": if result.is_ok() { "saved" } else { "failed" },
                 "error": result.as_ref().err(),
                 "rollbackError": rollback,
@@ -260,6 +266,63 @@ fn pet_visual_log(
     interaction_log::append(window.app_handle(), &state, &entry)
 }
 
+/// 桌宠只在启动时设一次置顶，之后没人再确认：全屏窗口、别的"始终置顶"软件一旦压到它上面，
+/// 它就一直被盖着（用户反馈"有时候会没有置顶"）。这里每隔 1.5 秒把窗口重新顶到置顶层的最上面，
+/// 不抢焦点、不改位置和大小；被最小化（显示桌面）时不抢回来，避免和用户的操作打架。
+///
+/// 不能用 tauri 的 `set_always_on_top(true)`：tao 内部的标志已经是 true，diff 为空会直接返回，
+/// 根本不会调用系统接口，所以必须直接用 SetWindowPos。
+#[cfg(target_os = "windows")]
+fn start_topmost_watchdog(app: &tauri::AppHandle) {
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IsIconic, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+        SWP_NOSIZE,
+    };
+
+    let handle = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_millis(1500));
+        let Some(state) = handle.try_state::<AppState>() else {
+            continue;
+        };
+        let keep = state
+            .settings
+            .lock()
+            .map(|settings| settings.keep_on_top)
+            .unwrap_or(true);
+        if !keep {
+            continue;
+        }
+        let Some(window) = handle.get_webview_window("pet") else {
+            continue;
+        };
+        let Ok(hwnd) = window.hwnd() else {
+            continue;
+        };
+        // tauri 用的是 windows crate 的 HWND，内部就是 *mut c_void，和 windows-sys 的是同一个类型。
+        let raw: HWND = hwnd.0;
+        if raw.is_null() {
+            continue;
+        }
+        unsafe {
+            if IsIconic(raw) != 0 {
+                continue;
+            }
+            let _ = SetWindowPos(
+                raw,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    });
+}
+
 fn main() {
     let mut context = tauri::generate_context!();
     let settings_entry = bundle_assets::version_settings_entry(&mut context);
@@ -337,12 +400,14 @@ fn main() {
             // 桌宠窗口始终保持透明置顶且不可聚焦，
             // 这样点它不会把当前正在用的应用切走。
             if let Some(window) = app.get_webview_window("pet") {
-                let _ = window.set_always_on_top(true);
+                let _ = window.set_always_on_top(loaded.keep_on_top);
                 let click_through = app.state::<AppState>()
                     .settings.lock().map_err(|error| error.to_string())?
                     .click_through;
                 let _ = pointer_passthrough::set_full(&window, click_through, "startup");
             }
+            #[cfg(target_os = "windows")]
+            start_topmost_watchdog(app.handle());
 
             Ok(())
         })

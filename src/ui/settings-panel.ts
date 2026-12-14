@@ -229,6 +229,13 @@ export function mountSettingsPanel(
     (v) => ({ clickThrough: v }),
     (s) => statusIcon !== undefined && !s.showMenuBarIcon,
   ));
+  desktopRows.push(makeToggle(
+    "keep-on-top",
+    "始终置顶",
+    "被全屏窗口或其他置顶窗口盖住时自动回到最上层（也会盖住全屏视频和游戏）；关闭后桌宠可能被其他窗口遮住",
+    (s) => s.keepOnTop,
+    (v) => ({ keepOnTop: v }),
+  ));
 
   const layoutRow = el("label", "settings-row layout-row");
   const layoutLabel = el("span");

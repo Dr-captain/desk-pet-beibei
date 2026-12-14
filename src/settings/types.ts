@@ -33,6 +33,8 @@ export interface Settings {
   showMenuBarIcon: boolean;
   /** 窗口点击穿透 */
   clickThrough: boolean;
+  /** 始终置顶：被全屏窗口或其他置顶窗口盖住时自动回到最上层 */
+  keepOnTop: boolean;
   /** 跟随按键播放敲击声 */
   keyboardSoundEnabled: boolean;
   /** 音效音量 0..1 */
@@ -51,6 +53,7 @@ export const DEFAULT_SETTINGS: Settings = {
   handoverAnimation: true,
   showMenuBarIcon: true,
   clickThrough: false,
+  keepOnTop: true,
   keyboardSoundEnabled: true,
   volume: 0.6,
 };
@@ -90,6 +93,7 @@ export function normalizeSettings(raw: unknown): Settings {
     "handoverAnimation",
     "showMenuBarIcon",
     "clickThrough",
+    "keepOnTop",
     "keyboardSoundEnabled",
   ] as const;
 

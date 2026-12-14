@@ -18,6 +18,7 @@ pub struct Settings {
     pub handover_animation: bool,
     pub show_menu_bar_icon: bool,
     pub click_through: bool,
+    pub keep_on_top: bool,
     pub keyboard_sound_enabled: bool,
     pub volume: f64,
 }
@@ -36,6 +37,7 @@ impl Default for Settings {
             handover_animation: true,
             show_menu_bar_icon: true,
             click_through: false,
+            keep_on_top: true,
             keyboard_sound_enabled: true,
             volume: 0.6,
         }
@@ -95,6 +97,7 @@ impl Settings {
             handover_animation: field(&value, "handoverAnimation", defaults.handover_animation),
             show_menu_bar_icon: field(&value, "showMenuBarIcon", defaults.show_menu_bar_icon),
             click_through: field(&value, "clickThrough", defaults.click_through),
+            keep_on_top: field(&value, "keepOnTop", defaults.keep_on_top),
             keyboard_sound_enabled: field(
                 &value,
                 "keyboardSoundEnabled",
