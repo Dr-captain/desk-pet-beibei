@@ -8,13 +8,19 @@ import tailUrl from "./art/tail.webp";
 import torsoUrl from "./art/torso.webp";
 
 export interface BeibeiBodyArt {
-  torso: HTMLImageElement;
+  /** 躯干纹理：顶部那条暗带已经在加载时提亮到胸口白（见 prepareTorso）。 */
+  torso: CanvasImageSource;
   tail: HTMLImageElement;
   /** 前腿精灵（照身体画风生成的一对腿切出来的）。 */
   legLeft: CanvasImageSource;
   legRight: CanvasImageSource;
   /** 从头部贴图里裁下来的一块灰毛，胸口那颗心用它来填。 */
   fur: CanvasImageSource;
+  /**
+   * 贴图自己的胸口白，铺在身体和前腿轮廓里当底色（贴图半透明的地方会露出它）。
+   * 不能用调色板的 muzzle：那是纯白，比贴图的暖白亮一截，脖子那截会露出一条白带。
+   */
+  underlay: string;
 }
 
 /** 一个视角的头：睁眼，以及可选的闭眼。 */
@@ -105,6 +111,101 @@ function furPatch(head: HTMLImageElement): HTMLCanvasElement {
   return canvas;
 }
 
+/**
+ * 躯干贴图顶部那条暗带（实测中间那段 221,210,204，胸口是 245,238,230）正好在头后面：
+ * 头一转开，露出来的就是这一截，比胸口暗一圈，像围了条灰领子。
+ * 加载时把它按“局部均值 → 胸口白”提亮：偏移量取自缩小再放大的均值图，
+ * 毛丝的明暗对比原样保留，只把大块的亮度差抹平；这一行以上整条提亮，到 gone 那一行归零。
+ */
+const NECK_BAND_FULL_Y = 185;
+const NECK_BAND_GONE_Y = 215;
+/** 胸口白的取样区（贴图坐标）。 */
+const CHEST_SAMPLE = { x: 330, y: 215, w: 240, h: 45 };
+/** 局部均值每多少像素取一个点。 */
+const MEAN_CELL = 25;
+const FALLBACK_CHEST = "#f5eee6";
+
+function hexByte(value: number): string {
+  return Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, "0");
+}
+
+function prepareTorso(image: HTMLImageElement): { torso: CanvasImageSource; underlay: string } {
+  const fallback = { torso: image as CanvasImageSource, underlay: FALLBACK_CHEST };
+  if (typeof document === "undefined") return fallback;
+  const w = image.naturalWidth;
+  const h = image.naturalHeight;
+  if (!w || !h) return fallback;
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return fallback;
+  ctx.drawImage(image, 0, 0);
+  const frame = ctx.getImageData(0, 0, w, h);
+  const px = frame.data;
+
+  // 胸口白：贴图自己的暖白，底色也用它
+  let red = 0;
+  let green = 0;
+  let blue = 0;
+  let count = 0;
+  for (let y = CHEST_SAMPLE.y; y < CHEST_SAMPLE.y + CHEST_SAMPLE.h; y++) {
+    for (let x = CHEST_SAMPLE.x; x < CHEST_SAMPLE.x + CHEST_SAMPLE.w; x++) {
+      const i = (y * w + x) * 4;
+      if (px[i + 3] > 200) {
+        red += px[i];
+        green += px[i + 1];
+        blue += px[i + 2];
+        count++;
+      }
+    }
+  }
+  if (!count) return fallback;
+  const chest = [red / count, green / count, blue / count];
+  const underlay = `#${hexByte(chest[0])}${hexByte(chest[1])}${hexByte(chest[2])}`;
+
+  // 局部均值：先把贴图叠在胸口白上（半透明处露出的是底色，和画出来时一致），缩小再放大
+  const base = document.createElement("canvas");
+  base.width = w;
+  base.height = h;
+  const baseCtx = base.getContext("2d");
+  if (!baseCtx) return { torso: canvas, underlay };
+  baseCtx.fillStyle = underlay;
+  baseCtx.fillRect(0, 0, w, h);
+  baseCtx.drawImage(image, 0, 0);
+  const small = document.createElement("canvas");
+  small.width = Math.max(1, Math.ceil(w / MEAN_CELL));
+  small.height = Math.max(1, Math.ceil(h / MEAN_CELL));
+  const smallCtx = small.getContext("2d");
+  if (!smallCtx) return { torso: canvas, underlay };
+  smallCtx.imageSmoothingEnabled = true;
+  smallCtx.imageSmoothingQuality = "high";
+  smallCtx.drawImage(base, 0, 0, small.width, small.height);
+  const blurred = document.createElement("canvas");
+  blurred.width = w;
+  blurred.height = h;
+  const blurredCtx = blurred.getContext("2d", { willReadFrequently: true });
+  if (!blurredCtx) return { torso: canvas, underlay };
+  blurredCtx.imageSmoothingEnabled = true;
+  blurredCtx.imageSmoothingQuality = "high";
+  blurredCtx.drawImage(small, 0, 0, w, h);
+  const mean = blurredCtx.getImageData(0, 0, w, h).data;
+
+  for (let y = 0; y < NECK_BAND_GONE_Y && y < h; y++) {
+    const t = Math.max(0, Math.min(1, (y - NECK_BAND_FULL_Y) / (NECK_BAND_GONE_Y - NECK_BAND_FULL_Y)));
+    const weight = 1 - t * t * (3 - 2 * t);
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (px[i + 3] === 0) continue;
+      px[i] = Math.max(0, Math.min(255, px[i] + (chest[0] - mean[i]) * weight));
+      px[i + 1] = Math.max(0, Math.min(255, px[i + 1] + (chest[1] - mean[i + 1]) * weight));
+      px[i + 2] = Math.max(0, Math.min(255, px[i + 2] + (chest[2] - mean[i + 2]) * weight));
+    }
+  }
+  ctx.putImageData(frame, 0, 0);
+  return { torso: canvas, underlay };
+}
+
 /** 选中 beibei 时加载。贴图就绪之前照常画程序化的猫，就绪后整体换成插画。 */
 export function prepareBeibeiArtwork(): void {
   const fields = { breed: "mine", artworkVersion: CHARACTER_ARTWORK_VERSION };
@@ -150,15 +251,17 @@ export function prepareBeibeiArtwork(): void {
         if (!frame) break;
         usableLeft.push(frame);
       }
+      const prepared = prepareTorso(torso);
       artwork = {
         head,
         closed,
         body: {
-          torso,
+          torso: prepared.torso,
           tail,
           legLeft,
           legRight,
           fur: furPatch(head),
+          underlay: prepared.underlay,
         },
         views,
         frames: usable.length >= 2 ? usable : undefined,

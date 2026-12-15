@@ -1,7 +1,7 @@
 import type { Pose } from "../pet/types";
 import { currentBeibeiArtwork, prepareBeibeiArtwork } from "./beibei-layered/beibei-artwork";
 import { drawBeibeiBody } from "./beibei-layered/beibei-body";
-import { drawBeibeiHead } from "./beibei-layered/beibei-head";
+import { drawBeibeiHead, drawBeibeiHeadShadow } from "./beibei-layered/beibei-head";
 import { drawCat, drawForepaws } from "./cat";
 import { hasCoatTextures } from "./coat-texture";
 import { currentDomiArtwork, prepareDomiArtwork } from "./domi-artwork";
@@ -42,9 +42,10 @@ function beibeiLayeredAppearance(): CharacterAppearance {
         const cat = drawCat(ctx, pose, palette);
         return (boardTop) => drawForepaws(ctx, cat, boardTop, pose);
       }
-      const foreground = drawBeibeiBody(ctx, pose, art.body);
+      const body = drawBeibeiBody(ctx, pose, art.body);
+      drawBeibeiHeadShadow(ctx, pose, art, body.silhouette);
       drawBeibeiHead(ctx, pose, art);
-      return foreground;
+      return body.forepaws;
     },
   };
 }

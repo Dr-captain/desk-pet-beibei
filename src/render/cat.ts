@@ -19,6 +19,11 @@ export interface CatCoat {
   paintLeg(ctx: CanvasRenderingContext2D, leg: Foreleg): void;
   /** 画在身体上的额外标记（比如胸口的心）。 */
   decorate?(ctx: CanvasRenderingContext2D): void;
+  /**
+   * 贴纹理之前铺在身体和前腿轮廓里的底色（贴图半透明的地方会露出它）。
+   * 缺省用调色板的 muzzle；插画材质的贴图自带暖白，和调色板的纯白不一致时要自己给。
+   */
+  underlay?: string;
 }
 
 interface ShorthairFace {
@@ -949,6 +954,8 @@ interface CatPaint {
   legs: [Foreleg, Foreleg];
   palette: Palette;
   coat?: CatCoat;
+  /** 躯干和前腿的轮廓：头是另外贴上去的，投在身体上的阴影要裁在这里面，不然会落到桌面背景上。 */
+  silhouette: Path2D;
 }
 
 function drawShorthairBodyCoat(
@@ -1255,6 +1262,20 @@ function fillWhiteLegBase(
   }
 }
 
+/** 插画材质前腿的白底：从腿根开始渐入，免得腿根在肩膀上勒出一条硬边。主绘制和 drawForepaws 的重绘共用。 */
+function fillCoatedLegBase(
+  ctx: CanvasRenderingContext2D, legs: readonly Foreleg[], color: string,
+): void {
+  for (const leg of legs) {
+    const base = ctx.createLinearGradient(leg.start.x, leg.start.y, leg.paw.x, leg.paw.y);
+    base.addColorStop(0, `${color}00`);
+    base.addColorStop(0.26, color);
+    base.addColorStop(1, color);
+    ctx.fillStyle = base;
+    ctx.fill(leg.silhouette);
+  }
+}
+
 /** 插画材质的前腿：裁在腿的轮廓里画纹理，再描受光的那条边。主绘制和 drawForepaws 的重绘共用。 */
 function paintCoatedLeg(
   ctx: CanvasRenderingContext2D, coat: CatCoat, leg: Foreleg, pal: Palette,
@@ -1269,7 +1290,7 @@ function paintCoatedLeg(
 /** options.head / options.tail 传 false 时不画程序化的头 / 尾巴；coat 给了就用插画纹理填身体和前腿。 */
 export function drawCat(
   ctx: CanvasRenderingContext2D, pose: Pose, pal: Palette,
-  options: { head?: boolean; tail?: boolean; coat?: CatCoat; headDrop?: number } = {},
+  options: { head?: boolean; tail?: boolean; coat?: CatCoat; headDrop?: number; chinShadow?: boolean } = {},
 ): CatPaint {
   const x = CAT.centerX + pose.trunk.x;
   const shoulder = CAT.shoulderY + pose.trunk.y * 0.82 + pose.breath;
@@ -1320,6 +1341,12 @@ export function drawCat(
   } else if (options.coat) {
     // 插画材质：轮廓和动作仍是程序化的，只是用插画躯干/前腿的纹理来填。
     const coat = options.coat;
+    // 躯干也先铺一层底色：贴图顶边（肩根）是羽化的，不铺的话上面那层灰色底毛会从半透明处透出来，
+    // 头一转开就成了一圈灰。底色要和贴图自己的白一致（贴图是暖白，调色板的 muzzle 是纯白，
+    // 用纯白会在脖子那截露出一条比胸口亮一截的白带），所以由 coat 给出。
+    const underlay = coat.underlay ?? pal.muzzle;
+    ctx.fillStyle = underlay;
+    ctx.fill(body);
     const bodyPattern = coat.body(ctx);
     if (bodyPattern) {
       ctx.fillStyle = bodyPattern;
@@ -1328,9 +1355,8 @@ export function drawCat(
     coat.decorate?.(ctx);
     // 只描腿身的接触阴影：全描的话会顺着更宽的爪冠勒出一圈灰边
     strokeLegContactShadow(ctx, legs, body, pal, true);
-    // 先铺一层白：贴图的肩根是羽化的，不铺的话肩部和轮廓的抗锯齿边会露出深色底色。
-    ctx.fillStyle = pal.muzzle;
-    for (const leg of legs) ctx.fill(leg.silhouette);
+    // 先铺一层底色：贴图的肩根是羽化的，不铺的话肩部和轮廓的抗锯齿边会露出深色底色。
+    fillCoatedLegBase(ctx, legs, underlay);
     for (const leg of legs) paintCoatedLeg(ctx, coat, leg, pal);
   } else {
     drawShorthairBodyCoat(ctx, body, x, shoulder, pal);
@@ -1340,17 +1366,20 @@ export function drawCat(
   }
 
   // 让下巴阴影跨过肩和前腿，避免在躯干路径的边缘被切断。
-  const shadowY = headY + (options.headDrop ?? 0);
-  const chinShadow = ctx.createRadialGradient(headX + 5, shadowY + 39, 7, headX + 5, shadowY + 42, 65);
-  chinShadow.addColorStop(0, `${pal.lid}${pal.longhair ? "3d" : "52"}`);
-  chinShadow.addColorStop(0.42, `${pal.lid}${pal.longhair ? "22" : "35"}`);
-  chinShadow.addColorStop(0.76, `${pal.lid}14`);
-  chinShadow.addColorStop(1, `${pal.lid}00`);
-  ctx.fillStyle = chinShadow;
-  ctx.fill(silhouette);
+  // 插画材质的头是按帧贴的、下巴会随转头偏到一边，这圈以头中心为圆心的阴影会从腮帮子下面露出来，所以可以关掉。
+  if (options.chinShadow !== false) {
+    const shadowY = headY + (options.headDrop ?? 0);
+    const chinShadow = ctx.createRadialGradient(headX + 5, shadowY + 39, 7, headX + 5, shadowY + 42, 65);
+    chinShadow.addColorStop(0, `${pal.lid}${pal.longhair ? "3d" : "52"}`);
+    chinShadow.addColorStop(0.42, `${pal.lid}${pal.longhair ? "22" : "35"}`);
+    chinShadow.addColorStop(0.76, `${pal.lid}14`);
+    chinShadow.addColorStop(1, `${pal.lid}00`);
+    ctx.fillStyle = chinShadow;
+    ctx.fill(silhouette);
+  }
   if (options.head !== false) drawCatHead(ctx, pose, pal, headX, headY);
 
-  return { fur, legs, palette: pal, coat: options.coat };
+  return { fur, legs, palette: pal, coat: options.coat, silhouette };
 }
 
 export function drawForepaws(
@@ -1366,8 +1395,7 @@ export function drawForepaws(
   ctx.fillStyle = cat.fur;
   for (const leg of cat.legs) ctx.fill(leg.silhouette);
   if (cat.coat) {
-    ctx.fillStyle = cat.palette.muzzle;
-    for (const leg of cat.legs) ctx.fill(leg.silhouette);
+    fillCoatedLegBase(ctx, cat.legs, cat.coat.underlay ?? cat.palette.muzzle);
     for (const leg of cat.legs) paintCoatedLeg(ctx, cat.coat, leg, cat.palette);
     ctx.restore();
     return;

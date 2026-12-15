@@ -1028,6 +1028,45 @@ function frameEyes(index: number, left: boolean): { pupils: (typeof HEAD_VIEWS)[
   };
 }
 
+/**
+ * 头部帧最下面那截是下巴以下的脖子毛，比胸口的毛偏暗偏黄（实测 217,210,203 对 228,222,217），
+ * 头一转开就成了一圈难看的灰。把它按原比例提亮到和胸口一致：同一张图用 lighter 叠回去，
+ * 纹理不变；越往下越亮，从 NECK_START_Y 到 NECK_FULL_Y 平滑过渡。
+ */
+const NECK_START_Y = 490;
+const NECK_FULL_Y = 530;
+const NECK_LIFT = 0.07;
+let neckScratch: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | undefined;
+
+function liftNeck(ctx: CanvasRenderingContext2D, image: CanvasImageSource): void {
+  if (typeof document === "undefined" || NECK_LIFT <= 0) return;
+  if (!neckScratch) {
+    const canvas = document.createElement("canvas");
+    canvas.width = FRAME_CELL;
+    canvas.height = FRAME_CELL;
+    const sctx = canvas.getContext("2d");
+    if (!sctx) return;
+    neckScratch = { canvas, ctx: sctx };
+  }
+  const { canvas, ctx: sctx } = neckScratch;
+  sctx.globalCompositeOperation = "source-over";
+  sctx.globalAlpha = 1;
+  sctx.clearRect(0, 0, FRAME_CELL, FRAME_CELL);
+  sctx.drawImage(image, 0, 0, FRAME_CELL, FRAME_CELL);
+  const mask = sctx.createLinearGradient(0, NECK_START_Y, 0, NECK_FULL_Y);
+  mask.addColorStop(0, "rgba(0,0,0,0)");
+  mask.addColorStop(1, "rgba(0,0,0,1)");
+  sctx.globalCompositeOperation = "destination-in";
+  sctx.fillStyle = mask;
+  sctx.fillRect(0, 0, FRAME_CELL, FRAME_CELL);
+  sctx.globalCompositeOperation = "source-over";
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = NECK_LIFT;
+  ctx.drawImage(canvas, 0, 0);
+  ctx.restore();
+}
+
 /** 一帧的底图 + 重画的瞳孔（+ 正脸那一帧的闭眼），按视线/眼睑缓存 */
 function frameLayer(index: number, pose: Pose, art: BeibeiArtwork, left: boolean): CanvasImageSource | undefined {
   const image = (left ? art.framesLeft : art.frames)?.[index];
@@ -1058,8 +1097,10 @@ function frameLayer(index: number, pose: Pose, art: BeibeiArtwork, left: boolean
     const closedImage = (left ? art.closedLeft : art.closedRight)?.[index];
     if (closed >= 0.35 && closedImage && closedImage.complete && closedImage.naturalWidth > 0) {
       ctx.drawImage(closedImage, 0, 0, FRAME_CELL, FRAME_CELL);
+      liftNeck(ctx, closedImage);
     } else {
       ctx.drawImage(image, 0, 0, FRAME_CELL, FRAME_CELL);
+      liftNeck(ctx, image);
       const { pupils, eyes } = frameEyes(index, left);
       for (const pupil of pupils) erasePupil(ctx, pupil, FRAME_CELL);
       paintPupils(ctx, pupils, eyes, pose);
@@ -1197,45 +1238,94 @@ function blendFrames(a: CanvasImageSource, b: CanvasImageSource, t: number): Can
   return blendScratch.canvas;
 }
 
+/**
+ * 头略胖：左右收窄一点、下巴压短一点，腮帮子再单独收一点。
+ * 只动格子坐标到贴图坐标的换算，帧本身的像素不变（瞳孔、闭眼贴块都还在原位）。
+ * 下巴那截压扁后长度变短，上半部分整体下移同样的量，下巴仍然落在身体接缝上。
+ * 腮帮子只在眼睛线以下、离中线较远的外侧多收一档，中间口鼻不动，免得脸被挤扁。
+ */
+const HEAD_SQUEEZE_X = 0.93;
+const CHEEK_EXTRA = 0.07;
+const CHEEK_START_Y = 360;
+const CHEEK_FULL_Y = 480;
+const CHEEK_OUTER = 140;
+const CHIN_SPLIT_Y = 380;
+const CHIN_SQUEEZE = 0.9;
+const HEAD_ANCHOR_Y = 590;
+const CHIN_SHIFT = (HEAD_ANCHOR_Y - CHIN_SPLIT_Y) * (1 - CHIN_SQUEEZE);
+
 function drawFrameImage(
   ctx: CanvasRenderingContext2D, image: CanvasImageSource, project: (x: number, y: number) => Pt,
+  sourceSize: number = FRAME_CELL, grid: number = FRAME_GRID,
 ): void {
-  const step = FRAME_CELL / FRAME_GRID;
-  const at = (cx: number, cy: number): Pt => project(cx * FRAME_K + FRAME_OX, cy * FRAME_K + FRAME_OY);
-  for (let row = 0; row < FRAME_GRID; row++) {
-    for (let col = 0; col < FRAME_GRID; col++) {
+  const step = sourceSize / grid;
+  // 图不一定是整格（影子用的是缩小的轮廓图）：先把源图坐标换算回格子坐标，收窄/压短的逻辑不变
+  const toCell = FRAME_CELL / sourceSize;
+  const at = (cx: number, cy: number): Pt => {
+    const x = cx * toCell;
+    const y = cy * toCell;
+    const dx = x - FRAME_CELL / 2;
+    const t = clamp((y - CHEEK_START_Y) / (CHEEK_FULL_Y - CHEEK_START_Y), 0, 1);
+    const cheek = t * t * (3 - 2 * t);
+    const outer = Math.min(1, Math.abs(dx) / CHEEK_OUTER);
+    const sx = FRAME_CELL / 2 + dx * (HEAD_SQUEEZE_X - CHEEK_EXTRA * cheek * outer);
+    const sy = y <= CHIN_SPLIT_Y
+      ? y + CHIN_SHIFT
+      : CHIN_SPLIT_Y + CHIN_SHIFT + (y - CHIN_SPLIT_Y) * CHIN_SQUEEZE;
+    return project(sx * FRAME_K + FRAME_OX, sy * FRAME_K + FRAME_OY);
+  };
+  for (let row = 0; row < grid; row++) {
+    for (let col = 0; col < grid; col++) {
       const x0 = col * step, x1 = x0 + step, y0 = row * step, y1 = y0 + step;
       const o = at(x0, y0), right = at(x1, y0), bottom = at(x0, y1), br = at(x1, y1);
-      warpTriangle(ctx, image, FRAME_CELL, FRAME_CELL, { x: x0, y: y0 }, { x: x1, y: y0 }, { x: x0, y: y1 }, o, right, bottom);
-      warpTriangle(ctx, image, FRAME_CELL, FRAME_CELL, { x: x1, y: y1 }, { x: x0, y: y1 }, { x: x1, y: y0 }, br, bottom, right);
+      warpTriangle(ctx, image, sourceSize, sourceSize, { x: x0, y: y0 }, { x: x1, y: y0 }, { x: x0, y: y1 }, o, right, bottom);
+      warpTriangle(ctx, image, sourceSize, sourceSize, { x: x1, y: y1 }, { x: x0, y: y1 }, { x: x1, y: y0 }, br, bottom, right);
     }
   }
 }
 
-function drawFrameHead(
-  ctx: CanvasRenderingContext2D, pose: Pose, art: BeibeiArtwork, headX: number, headY: number,
-): boolean {
+/** 当前姿态落在哪两帧之间：头和影子都要用同一套选帧。 */
+interface FramePick {
+  index: number;
+  /** 在这两帧之间的位置，0 = 前一帧，1 = 后一帧 */
+  t: number;
+  useLeft: boolean;
+  /** 左侧序列没加载好时，头是镜像右侧画的 */
+  mirrored: boolean;
+}
+
+function pickFrame(pose: Pose, art: BeibeiArtwork): FramePick | undefined {
   const yaw = clamp(pose.headYaw, -YAW_FULL, YAW_FULL);
   const u = Math.abs(yaw) / YAW_FULL;
   // 两侧各用各的真实帧序列，不再镜像：镜像会让受光方向反过来，过中线时明暗会跳。
   // 左侧序列还没加载好时退回镜像右侧（旧的兜底）
   const left = yaw < 0;
   const useLeft = left && Boolean(art.framesLeft && art.framesLeft.length >= 2);
-  // 按转角插值，而不是按帧序号等分：帧是按角度就近取的，相邻两帧的角度差并不均匀，
-  // 按序号等分会让转头“停一下再跳”
   const turns = useLeft ? FRAME_LEFT_TURNS : FRAME_TURNS;
   const count = turns.length;
+  if (count < 2) return undefined;
+  // 按转角插值，而不是按帧序号等分：帧是按角度就近取的，相邻两帧的角度差并不均匀，
+  // 按序号等分会让转头“停一下再跳”
   let i = 0;
   while (i < count - 2 && turns[i + 1] < u) i++;
   const span = turns[i + 1] - turns[i];
   const t = span > 1e-6 ? clamp((u - turns[i]) / span, 0, 1) : 0;
+  return { index: i, t, useLeft, mirrored: left && !useLeft };
+}
+
+function drawFrameHead(
+  ctx: CanvasRenderingContext2D, pose: Pose, art: BeibeiArtwork, headX: number, headY: number,
+): boolean {
+  const pick = pickFrame(pose, art);
+  if (!pick) return false;
+  const { index: i, t, useLeft, mirrored } = pick;
   const a = frameLayer(i, pose, art, useLeft);
   const b = t > 0.004 ? frameLayer(i + 1, pose, art, useLeft) : undefined;
   if (!a && !b) return false;
   // 帧里已经带着转头的几何：投影只保留俯仰和蹭手，不再叠加左右视差
   const project = projector({ ...pose, headYaw: 0 }, headX, headY);
   ctx.save();
-  if (left && !useLeft) {
+  if (mirrored) {
     ctx.translate(2 * headX, 0);
     ctx.scale(-1, 1);
   }
@@ -1243,6 +1333,113 @@ function drawFrameHead(
   if (source) drawFrameImage(ctx, source, project);
   ctx.restore();
   return true;
+}
+
+// ---------------------------------------------------------------- 头投在胸口上的接触阴影
+
+/**
+ * 头是按帧贴上去的，底边是一条硬边；胸口又是一片没有明暗的白，
+ * 两者之间没有任何过渡，头就像浮在身体上面。
+ * 这里按头的真实轮廓投一圈柔和的影子：把头的轮廓填成暗色、跟着头一起变形、整体模糊并往下偏一点，
+ * 再裁在身体轮廓里（不然会落到桌面背景上）。头随后画上去，把影子盖住大半，只在头的下缘露出一圈。
+ */
+const SHADOW_DROP = 5;
+const SHADOW_ALPHA = 0.4;
+const SHADOW_BLUR = 5;
+/** 离屏画布每舞台单位多少像素：影子本来就是糊的，1 就够。 */
+const SHADOW_RES = 1;
+/** 影子离屏画布的范围（相对头部锚点）：头宽约 ±95、上下 -115..70，留出模糊的余量。 */
+const SHADOW_BOX = { x: -120, y: -130, w: 240, h: 236 };
+const SHADOW_GRID = 6;
+const SHADOW_COLOR = "#4f4640";
+/** 轮廓图用 1/4 分辨率：影子的边缘是模糊的，不需要整格的细节。 */
+const SILHOUETTE_SIZE = Math.round(FRAME_CELL / 4);
+
+const silhouetteCache = new Map<number, HTMLCanvasElement>();
+
+/** 一帧的轮廓：整张图按 alpha 填成纯色。 */
+function headSilhouette(index: number, art: BeibeiArtwork, left: boolean): HTMLCanvasElement | undefined {
+  if (typeof document === "undefined") return undefined;
+  const image = (left ? art.framesLeft : art.frames)?.[index];
+  if (!image || !image.complete || image.naturalWidth === 0) return undefined;
+  const key = (left ? 1000 : 0) + index;
+  const cached = silhouetteCache.get(key);
+  if (cached) return cached;
+  const canvas = document.createElement("canvas");
+  canvas.width = SILHOUETTE_SIZE;
+  canvas.height = SILHOUETTE_SIZE;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return undefined;
+  ctx.drawImage(image, 0, 0, SILHOUETTE_SIZE, SILHOUETTE_SIZE);
+  ctx.globalCompositeOperation = "source-in";
+  ctx.fillStyle = SHADOW_COLOR;
+  ctx.fillRect(0, 0, SILHOUETTE_SIZE, SILHOUETTE_SIZE);
+  silhouetteCache.set(key, canvas);
+  return canvas;
+}
+
+let shadowScratch: {
+  solid: HTMLCanvasElement; solidCtx: CanvasRenderingContext2D;
+  soft: HTMLCanvasElement; softCtx: CanvasRenderingContext2D;
+} | undefined;
+
+/** 在身体画完之后、头画上去之前调用；clip 是躯干和前腿的轮廓。 */
+export function drawBeibeiHeadShadow(
+  ctx: CanvasRenderingContext2D, pose: Pose, art: BeibeiArtwork, clip: Path2D,
+): void {
+  if (typeof document === "undefined") return;
+  const pick = pickFrame(pose, art);
+  if (!pick) return;
+  // 溶解时取离得近的那一帧：相邻两帧的轮廓差很小，影子又是糊的，看不出切换
+  const silhouette = headSilhouette(pick.t < 0.5 ? pick.index : pick.index + 1, art, pick.useLeft);
+  if (!silhouette) return;
+  const headX = CAT.headX + pose.headLean.x + pose.turn * 1.35;
+  const headY = CAT.headY + pose.headLean.y + pose.breath + BEIBEI_HEAD_DROP;
+  const project = projector({ ...pose, headYaw: 0 }, headX, headY);
+  const w = Math.round(SHADOW_BOX.w * SHADOW_RES);
+  const h = Math.round(SHADOW_BOX.h * SHADOW_RES);
+  if (!shadowScratch || shadowScratch.solid.width !== w || shadowScratch.solid.height !== h) {
+    const solid = document.createElement("canvas");
+    solid.width = w;
+    solid.height = h;
+    const soft = document.createElement("canvas");
+    soft.width = w;
+    soft.height = h;
+    const solidCtx = solid.getContext("2d");
+    const softCtx = soft.getContext("2d");
+    if (!solidCtx || !softCtx) return;
+    shadowScratch = { solid, solidCtx, soft, softCtx };
+  }
+  const { solid, solidCtx, soft, softCtx } = shadowScratch;
+  const originX = headX + SHADOW_BOX.x;
+  const originY = headY + SHADOW_BOX.y;
+  const toBox = (x: number, y: number): Pt => {
+    const p = project(x, y);
+    return { x: (p.x - originX) * SHADOW_RES, y: (p.y - originY) * SHADOW_RES };
+  };
+  solidCtx.setTransform(1, 0, 0, 1, 0, 0);
+  solidCtx.globalCompositeOperation = "source-over";
+  solidCtx.globalAlpha = 1;
+  solidCtx.clearRect(0, 0, w, h);
+  if (pick.mirrored) {
+    // 镜像右侧的兜底：和画头时一样绕 headX 翻
+    solidCtx.translate(2 * (headX - originX) * SHADOW_RES, 0);
+    solidCtx.scale(-1, 1);
+  }
+  drawFrameImage(solidCtx, silhouette, toBox, SILHOUETTE_SIZE, SHADOW_GRID);
+  // 模糊在离屏里做（单位就是离屏像素 = 舞台单位），不依赖画布变换
+  softCtx.setTransform(1, 0, 0, 1, 0, 0);
+  softCtx.globalCompositeOperation = "source-over";
+  softCtx.globalAlpha = 1;
+  softCtx.clearRect(0, 0, w, h);
+  softCtx.filter = `blur(${SHADOW_BLUR * SHADOW_RES}px)`;
+  softCtx.drawImage(solid, 0, 0);
+  softCtx.filter = "none";
+  ctx.save();
+  ctx.clip(clip);
+  ctx.globalAlpha *= SHADOW_ALPHA;
+  ctx.drawImage(soft, originX, originY + SHADOW_DROP, SHADOW_BOX.w, SHADOW_BOX.h);
+  ctx.restore();
 }
 
 /**

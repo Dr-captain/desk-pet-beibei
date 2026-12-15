@@ -328,6 +328,7 @@ const TAIL_SCALE = 0.107;
 /** 按当前姿态生成插画填充：躯干纹理跟躯干变换，腿纹理沿各自的轴线铺。 */
 function createCoat(art: BeibeiBodyArt, pose: Pose): CatCoat {
   return {
+    underlay: art.underlay,
     body(ctx) {
       const pattern = ctx.createPattern(art.torso, "no-repeat");
       if (pattern) pattern.setTransform(new DOMMatrix(torsoTransform(pose)));
@@ -348,10 +349,17 @@ function createCoat(art: BeibeiBodyArt, pose: Pose): CatCoat {
   };
 }
 
-/** 画尾巴和身体（程序化轮廓 + 插画纹理），返回键鼠之上重绘前爪的函数。 */
+export interface BeibeiBodyPaint {
+  /** 键鼠之上重绘前爪的函数。 */
+  forepaws: (boardTop: number) => void;
+  /** 躯干和前腿的轮廓：头的接触阴影裁在这里面。 */
+  silhouette: Path2D;
+}
+
+/** 画尾巴和身体（程序化轮廓 + 插画纹理），返回键鼠之上重绘前爪的函数和身体轮廓。 */
 export function drawBeibeiBody(
   ctx: CanvasRenderingContext2D, pose: Pose, art: BeibeiBodyArt,
-): (boardTop: number) => void {
+): BeibeiBodyPaint {
   const sway = pose.tail * 0.002 + pose.tailTip * 0.004;
   ctx.save();
   ctx.translate(CAT.centerX + 62 + pose.trunk.x * 0.36, 342 + pose.trunk.y * 0.28);
@@ -362,7 +370,10 @@ export function drawBeibeiBody(
 
   const coat = createCoat(art, pose);
   const cat = drawCat(ctx, pose, PALETTES.mine, {
-    head: false, tail: false, coat, headDrop: BEIBEI_HEAD_DROP,
+    head: false, tail: false, coat, headDrop: BEIBEI_HEAD_DROP, chinShadow: false,
   });
-  return (boardTop) => drawForepaws(ctx, cat, boardTop, pose);
+  return {
+    forepaws: (boardTop) => drawForepaws(ctx, cat, boardTop, pose),
+    silhouette: cat.silhouette,
+  };
 }
