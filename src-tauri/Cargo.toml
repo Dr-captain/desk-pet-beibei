@@ -1,6 +1,6 @@
 [package]
 name = "desk-pet"
-version = "0.3.2"
+version = "0.3.3"
 description = "A desktop companion that reacts to keyboard and mouse activity"
 edition = "2021"
 rust-version = "1.77"
