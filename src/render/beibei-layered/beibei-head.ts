@@ -1,4 +1,4 @@
-import { clamp, smoothstep } from "../../core/mathx";
+import { clamp, lerp, smoothstep } from "../../core/mathx";
 import type { Pose } from "../../pet/types";
 import { CAT } from "../../scene/layout";
 import type { BeibeiArtwork, BeibeiViewArt } from "./beibei-artwork";
@@ -63,6 +63,14 @@ const TURN_MIN = 0.004;
 /** 侧视的贴图本身已经是转过去的头：正面的视差只补这么一部分，全加的话等于转了两遍
 */
 const PARALLAX_SHARE = 0.35;
+/**
+ * 抬头（俯仰为负）时，五官相对轮廓的上移量只取这么一点。
+ * 帧序列里的头是水平的：抬头只是把五官往上推、下巴那一截被拉长，拉出来的全是平铺的毛——
+ * 嘴和下巴会露得很奇怪，转头时远侧的腮帮子也被撑大。低头方向是压缩下巴，没有这个问题，全量保留。
+ */
+const PITCH_UP_SHARE = 0.3;
+/** 从水平过渡到抬头：打折系数在这么大的俯仰范围内从 1 平滑降到 PITCH_UP_SHARE（弧度） */
+const PITCH_BLEND = 0.08;
 /**
  * 相邻两个视角的交叉溶解宽度（占每段的比例的一半）。侧视是从同一张转面表里裁的，
  * 花纹同源，溶解带可以收窄——收窄后过渡时花纹不会发虚，重影也少。
@@ -695,6 +703,9 @@ function projector(pose: Pose, headX: number, headY: number, morph?: Morph): (x:
   const parallaxYaw = yaw * (1 - (1 - PARALLAX_SHARE) * (morph?.turn ?? 0));
   const cosYaw = Math.cos(parallaxYaw), sinYaw = Math.sin(parallaxYaw);
   const cosPitch = Math.cos(pitch), sinPitch = Math.sin(pitch);
+  // 抬头时五官相对轮廓的上移量要打折（见 PITCH_UP_SHARE）：低头保持原样。
+  // 系数从水平处的 1 平滑降到 PITCH_UP_SHARE（smoothstep 在 0 处导数为 0，过 0 时速度连续）
+  const pitchLift = pitch < 0 ? sinPitch * lerp(1, PITCH_UP_SHARE, smoothstep(-pitch / PITCH_BLEND)) : sinPitch;
   // 被摸时头轻轻蹭手：绕脸心小幅左右摇，上下再挪一点点
   const joy = petJoy(pose);
   const roll = Math.sin(pose.time * 2.3) * 0.045 * joy;
@@ -727,7 +738,7 @@ function projector(pose: Pose, headX: number, headY: number, morph?: Morph): (x:
     const muzzle = (1 - smoothstep(Math.abs(dx) / 250)) * (1 - smoothstep(Math.abs(my - MUZZLE_Y) / 170));
     const depth = DEPTH * bulge + MUZZLE_DEPTH * muzzle - EAR_BACK * ear;
     let px = dx * cosYaw + depth * sinYaw;
-    let py = dy * cosPitch + (depth * cosYaw - dx * sinYaw) * sinPitch;
+    let py = dy * cosPitch + (depth * cosYaw - dx * sinYaw) * pitchLift;
 
     // 耳尖绕软骨弯：越靠耳尖权重越大，到耳根归零
     if (my < EAR_ROOT_Y) {
